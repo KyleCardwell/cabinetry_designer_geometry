@@ -30784,15 +30784,15 @@
         "entities": [
           {
             "align_point": [
-              -34.375,
-              -28.5,
+              -30.175,
+              -9.0,
               0.0
             ],
             "halign": 1,
-            "height": 4.8,
+            "height": 2.88,
             "insert": [
-              -34.375,
-              -28.5,
+              -30.175,
+              -9.0,
               0.0
             ],
             "layer": "TEXT",
@@ -30803,15 +30803,15 @@
           },
           {
             "align_point": [
-              -38.75,
-              4.1875,
+              23.65,
+              8.3875,
               0.0
             ],
             "halign": 1,
-            "height": 4.8,
+            "height": 2.88,
             "insert": [
-              -38.75,
-              4.1875,
+              23.65,
+              8.3875,
               0.0
             ],
             "layer": "TEXT",
@@ -30822,14 +30822,14 @@
           },
           {
             "align_point": [
-              36.3125,
+              32.1125,
               -9.0,
               0.0
             ],
             "halign": 1,
-            "height": 4.8,
+            "height": 2.88,
             "insert": [
-              36.3125,
+              32.1125,
               -9.0,
               0.0
             ],
@@ -31170,93 +31170,93 @@
                   {
                     "ccw": 1,
                     "center": [
-                      -34.375,
-                      -28.5
-                    ],
-                    "end_angle": 360.0,
-                    "radius": 6.0,
-                    "start_angle": 0.0,
-                    "type": "ArcEdge"
-                  }
-                ],
-                "flags": 1
-              }
-            ],
-            "pattern": null,
-            "pattern_name": "SOLID",
-            "pattern_type": 1,
-            "seeds": [],
-            "solid_fill": 1,
-            "true_color": 16777215,
-            "type": "HATCH"
-          },
-          {
-            "associative": 0,
-            "color": 7,
-            "elevation": [
-              0.0,
-              0.0,
-              0.0
-            ],
-            "extrusion": [
-              0.0,
-              0.0,
-              1.0
-            ],
-            "hatch_style": 0,
-            "layer": "MARKERS",
-            "paths": [
-              {
-                "edges": [
-                  {
-                    "ccw": 1,
-                    "center": [
-                      -38.75,
-                      4.1875
-                    ],
-                    "end_angle": 360.0,
-                    "radius": 6.0,
-                    "start_angle": 0.0,
-                    "type": "ArcEdge"
-                  }
-                ],
-                "flags": 1
-              }
-            ],
-            "pattern": null,
-            "pattern_name": "SOLID",
-            "pattern_type": 1,
-            "seeds": [],
-            "solid_fill": 1,
-            "true_color": 16777215,
-            "type": "HATCH"
-          },
-          {
-            "associative": 0,
-            "color": 7,
-            "elevation": [
-              0.0,
-              0.0,
-              0.0
-            ],
-            "extrusion": [
-              0.0,
-              0.0,
-              1.0
-            ],
-            "hatch_style": 0,
-            "layer": "MARKERS",
-            "paths": [
-              {
-                "edges": [
-                  {
-                    "ccw": 1,
-                    "center": [
-                      36.3125,
+                      -30.175,
                       -9.0
                     ],
                     "end_angle": 360.0,
-                    "radius": 6.0,
+                    "radius": 3.6,
+                    "start_angle": 0.0,
+                    "type": "ArcEdge"
+                  }
+                ],
+                "flags": 1
+              }
+            ],
+            "pattern": null,
+            "pattern_name": "SOLID",
+            "pattern_type": 1,
+            "seeds": [],
+            "solid_fill": 1,
+            "true_color": 16777215,
+            "type": "HATCH"
+          },
+          {
+            "associative": 0,
+            "color": 7,
+            "elevation": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "extrusion": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "hatch_style": 0,
+            "layer": "MARKERS",
+            "paths": [
+              {
+                "edges": [
+                  {
+                    "ccw": 1,
+                    "center": [
+                      23.65,
+                      8.3875
+                    ],
+                    "end_angle": 360.0,
+                    "radius": 3.6,
+                    "start_angle": 0.0,
+                    "type": "ArcEdge"
+                  }
+                ],
+                "flags": 1
+              }
+            ],
+            "pattern": null,
+            "pattern_name": "SOLID",
+            "pattern_type": 1,
+            "seeds": [],
+            "solid_fill": 1,
+            "true_color": 16777215,
+            "type": "HATCH"
+          },
+          {
+            "associative": 0,
+            "color": 7,
+            "elevation": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "extrusion": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "hatch_style": 0,
+            "layer": "MARKERS",
+            "paths": [
+              {
+                "edges": [
+                  {
+                    "ccw": 1,
+                    "center": [
+                      32.1125,
+                      -9.0
+                    ],
+                    "end_angle": 360.0,
+                    "radius": 3.6,
                     "start_angle": 0.0,
                     "type": "ArcEdge"
                   }
@@ -31292,106 +31292,106 @@
                 "flags": 3,
                 "vertices": [
                   [
-                    -34.375,
-                    -19.5,
+                    -30.175,
+                    -3.6,
                     0.0
                   ],
                   [
-                    -23.575,
-                    -28.5,
-                    0.0
-                  ],
-                  [
-                    -34.375,
-                    -37.5,
-                    0.0
-                  ]
-                ]
-              }
-            ],
-            "pattern": null,
-            "pattern_name": "SOLID",
-            "pattern_type": 1,
-            "seeds": [],
-            "solid_fill": 1,
-            "type": "HATCH"
-          },
-          {
-            "associative": 0,
-            "elevation": [
-              0.0,
-              0.0,
-              0.0
-            ],
-            "extrusion": [
-              0.0,
-              0.0,
-              1.0
-            ],
-            "hatch_style": 1,
-            "layer": "MARKERS",
-            "paths": [
-              {
-                "closed": 1,
-                "flags": 3,
-                "vertices": [
-                  [
-                    -47.75,
-                    4.1875,
-                    0.0
-                  ],
-                  [
-                    -38.75,
-                    14.9875,
-                    0.0
-                  ],
-                  [
-                    -29.75,
-                    4.1875,
-                    0.0
-                  ]
-                ]
-              }
-            ],
-            "pattern": null,
-            "pattern_name": "SOLID",
-            "pattern_type": 1,
-            "seeds": [],
-            "solid_fill": 1,
-            "type": "HATCH"
-          },
-          {
-            "associative": 0,
-            "elevation": [
-              0.0,
-              0.0,
-              0.0
-            ],
-            "extrusion": [
-              0.0,
-              0.0,
-              1.0
-            ],
-            "hatch_style": 1,
-            "layer": "MARKERS",
-            "paths": [
-              {
-                "closed": 1,
-                "flags": 3,
-                "vertices": [
-                  [
-                    36.3125,
-                    -18.0,
-                    0.0
-                  ],
-                  [
-                    25.5125,
+                    -23.695,
                     -9.0,
                     0.0
                   ],
                   [
-                    36.3125,
-                    0.0,
+                    -30.175,
+                    -14.4,
+                    0.0
+                  ]
+                ]
+              }
+            ],
+            "pattern": null,
+            "pattern_name": "SOLID",
+            "pattern_type": 1,
+            "seeds": [],
+            "solid_fill": 1,
+            "type": "HATCH"
+          },
+          {
+            "associative": 0,
+            "elevation": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "extrusion": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "hatch_style": 1,
+            "layer": "MARKERS",
+            "paths": [
+              {
+                "closed": 1,
+                "flags": 3,
+                "vertices": [
+                  [
+                    18.25,
+                    8.3875,
+                    0.0
+                  ],
+                  [
+                    23.65,
+                    14.8675,
+                    0.0
+                  ],
+                  [
+                    29.05,
+                    8.3875,
+                    0.0
+                  ]
+                ]
+              }
+            ],
+            "pattern": null,
+            "pattern_name": "SOLID",
+            "pattern_type": 1,
+            "seeds": [],
+            "solid_fill": 1,
+            "type": "HATCH"
+          },
+          {
+            "associative": 0,
+            "elevation": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "extrusion": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "hatch_style": 1,
+            "layer": "MARKERS",
+            "paths": [
+              {
+                "closed": 1,
+                "flags": 3,
+                "vertices": [
+                  [
+                    32.1125,
+                    -14.4,
+                    0.0
+                  ],
+                  [
+                    25.6325,
+                    -9.0,
+                    0.0
+                  ],
+                  [
+                    32.1125,
+                    -3.6,
                     0.0
                   ]
                 ]
@@ -31475,32 +31475,32 @@
           },
           {
             "center": [
-              -34.375,
-              -28.5,
-              0.0
-            ],
-            "layer": "MARKERS",
-            "radius": 6.0,
-            "type": "CIRCLE"
-          },
-          {
-            "center": [
-              -38.75,
-              4.1875,
-              0.0
-            ],
-            "layer": "MARKERS",
-            "radius": 6.0,
-            "type": "CIRCLE"
-          },
-          {
-            "center": [
-              36.3125,
+              -30.175,
               -9.0,
               0.0
             ],
             "layer": "MARKERS",
-            "radius": 6.0,
+            "radius": 3.6,
+            "type": "CIRCLE"
+          },
+          {
+            "center": [
+              23.65,
+              8.3875,
+              0.0
+            ],
+            "layer": "MARKERS",
+            "radius": 3.6,
+            "type": "CIRCLE"
+          },
+          {
+            "center": [
+              32.1125,
+              -9.0,
+              0.0
+            ],
+            "layer": "MARKERS",
+            "radius": 3.6,
             "type": "CIRCLE"
           },
           {
@@ -32524,78 +32524,78 @@
             "type": "LWPOLYLINE",
             "vertices": [
               [
-                -34.375,
-                -19.5,
+                -30.175,
+                -3.6,
                 0.0,
                 0.0,
                 0.0
               ],
               [
-                -23.575,
-                -28.5,
-                0.0,
-                0.0,
-                0.0
-              ],
-              [
-                -34.375,
-                -37.5,
-                0.0,
-                0.0,
-                0.0
-              ]
-            ]
-          },
-          {
-            "flags": 1,
-            "layer": "MARKERS",
-            "type": "LWPOLYLINE",
-            "vertices": [
-              [
-                -47.75,
-                4.1875,
-                0.0,
-                0.0,
-                0.0
-              ],
-              [
-                -38.75,
-                14.9875,
-                0.0,
-                0.0,
-                0.0
-              ],
-              [
-                -29.75,
-                4.1875,
-                0.0,
-                0.0,
-                0.0
-              ]
-            ]
-          },
-          {
-            "flags": 1,
-            "layer": "MARKERS",
-            "type": "LWPOLYLINE",
-            "vertices": [
-              [
-                36.3125,
-                -18.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              [
-                25.5125,
+                -23.695,
                 -9.0,
                 0.0,
                 0.0,
                 0.0
               ],
               [
-                36.3125,
+                -30.175,
+                -14.4,
                 0.0,
+                0.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "flags": 1,
+            "layer": "MARKERS",
+            "type": "LWPOLYLINE",
+            "vertices": [
+              [
+                18.25,
+                8.3875,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                23.65,
+                14.8675,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                29.05,
+                8.3875,
+                0.0,
+                0.0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "flags": 1,
+            "layer": "MARKERS",
+            "type": "LWPOLYLINE",
+            "vertices": [
+              [
+                32.1125,
+                -14.4,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                25.6325,
+                -9.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                32.1125,
+                -3.6,
                 0.0,
                 0.0,
                 0.0
@@ -32764,15 +32764,15 @@
     "modelspace": [
       {
         "align_point": [
-          -34.375,
-          -28.5,
+          -30.175,
+          -9.0,
           0.0
         ],
         "halign": 1,
-        "height": 4.8,
+        "height": 2.88,
         "insert": [
-          -34.375,
-          -28.5,
+          -30.175,
+          -9.0,
           0.0
         ],
         "layer": "TEXT",
@@ -32783,15 +32783,15 @@
       },
       {
         "align_point": [
-          -38.75,
-          4.1875,
+          23.65,
+          8.3875,
           0.0
         ],
         "halign": 1,
-        "height": 4.8,
+        "height": 2.88,
         "insert": [
-          -38.75,
-          4.1875,
+          23.65,
+          8.3875,
           0.0
         ],
         "layer": "TEXT",
@@ -32802,14 +32802,14 @@
       },
       {
         "align_point": [
-          36.3125,
+          32.1125,
           -9.0,
           0.0
         ],
         "halign": 1,
-        "height": 4.8,
+        "height": 2.88,
         "insert": [
-          36.3125,
+          32.1125,
           -9.0,
           0.0
         ],
@@ -33150,93 +33150,93 @@
               {
                 "ccw": 1,
                 "center": [
-                  -34.375,
-                  -28.5
-                ],
-                "end_angle": 360.0,
-                "radius": 6.0,
-                "start_angle": 0.0,
-                "type": "ArcEdge"
-              }
-            ],
-            "flags": 1
-          }
-        ],
-        "pattern": null,
-        "pattern_name": "SOLID",
-        "pattern_type": 1,
-        "seeds": [],
-        "solid_fill": 1,
-        "true_color": 16777215,
-        "type": "HATCH"
-      },
-      {
-        "associative": 0,
-        "color": 7,
-        "elevation": [
-          0.0,
-          0.0,
-          0.0
-        ],
-        "extrusion": [
-          0.0,
-          0.0,
-          1.0
-        ],
-        "hatch_style": 0,
-        "layer": "MARKERS",
-        "paths": [
-          {
-            "edges": [
-              {
-                "ccw": 1,
-                "center": [
-                  -38.75,
-                  4.1875
-                ],
-                "end_angle": 360.0,
-                "radius": 6.0,
-                "start_angle": 0.0,
-                "type": "ArcEdge"
-              }
-            ],
-            "flags": 1
-          }
-        ],
-        "pattern": null,
-        "pattern_name": "SOLID",
-        "pattern_type": 1,
-        "seeds": [],
-        "solid_fill": 1,
-        "true_color": 16777215,
-        "type": "HATCH"
-      },
-      {
-        "associative": 0,
-        "color": 7,
-        "elevation": [
-          0.0,
-          0.0,
-          0.0
-        ],
-        "extrusion": [
-          0.0,
-          0.0,
-          1.0
-        ],
-        "hatch_style": 0,
-        "layer": "MARKERS",
-        "paths": [
-          {
-            "edges": [
-              {
-                "ccw": 1,
-                "center": [
-                  36.3125,
+                  -30.175,
                   -9.0
                 ],
                 "end_angle": 360.0,
-                "radius": 6.0,
+                "radius": 3.6,
+                "start_angle": 0.0,
+                "type": "ArcEdge"
+              }
+            ],
+            "flags": 1
+          }
+        ],
+        "pattern": null,
+        "pattern_name": "SOLID",
+        "pattern_type": 1,
+        "seeds": [],
+        "solid_fill": 1,
+        "true_color": 16777215,
+        "type": "HATCH"
+      },
+      {
+        "associative": 0,
+        "color": 7,
+        "elevation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "extrusion": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "hatch_style": 0,
+        "layer": "MARKERS",
+        "paths": [
+          {
+            "edges": [
+              {
+                "ccw": 1,
+                "center": [
+                  23.65,
+                  8.3875
+                ],
+                "end_angle": 360.0,
+                "radius": 3.6,
+                "start_angle": 0.0,
+                "type": "ArcEdge"
+              }
+            ],
+            "flags": 1
+          }
+        ],
+        "pattern": null,
+        "pattern_name": "SOLID",
+        "pattern_type": 1,
+        "seeds": [],
+        "solid_fill": 1,
+        "true_color": 16777215,
+        "type": "HATCH"
+      },
+      {
+        "associative": 0,
+        "color": 7,
+        "elevation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "extrusion": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "hatch_style": 0,
+        "layer": "MARKERS",
+        "paths": [
+          {
+            "edges": [
+              {
+                "ccw": 1,
+                "center": [
+                  32.1125,
+                  -9.0
+                ],
+                "end_angle": 360.0,
+                "radius": 3.6,
                 "start_angle": 0.0,
                 "type": "ArcEdge"
               }
@@ -33272,106 +33272,106 @@
             "flags": 3,
             "vertices": [
               [
-                -34.375,
-                -19.5,
+                -30.175,
+                -3.6,
                 0.0
               ],
               [
-                -23.575,
-                -28.5,
-                0.0
-              ],
-              [
-                -34.375,
-                -37.5,
-                0.0
-              ]
-            ]
-          }
-        ],
-        "pattern": null,
-        "pattern_name": "SOLID",
-        "pattern_type": 1,
-        "seeds": [],
-        "solid_fill": 1,
-        "type": "HATCH"
-      },
-      {
-        "associative": 0,
-        "elevation": [
-          0.0,
-          0.0,
-          0.0
-        ],
-        "extrusion": [
-          0.0,
-          0.0,
-          1.0
-        ],
-        "hatch_style": 1,
-        "layer": "MARKERS",
-        "paths": [
-          {
-            "closed": 1,
-            "flags": 3,
-            "vertices": [
-              [
-                -47.75,
-                4.1875,
-                0.0
-              ],
-              [
-                -38.75,
-                14.9875,
-                0.0
-              ],
-              [
-                -29.75,
-                4.1875,
-                0.0
-              ]
-            ]
-          }
-        ],
-        "pattern": null,
-        "pattern_name": "SOLID",
-        "pattern_type": 1,
-        "seeds": [],
-        "solid_fill": 1,
-        "type": "HATCH"
-      },
-      {
-        "associative": 0,
-        "elevation": [
-          0.0,
-          0.0,
-          0.0
-        ],
-        "extrusion": [
-          0.0,
-          0.0,
-          1.0
-        ],
-        "hatch_style": 1,
-        "layer": "MARKERS",
-        "paths": [
-          {
-            "closed": 1,
-            "flags": 3,
-            "vertices": [
-              [
-                36.3125,
-                -18.0,
-                0.0
-              ],
-              [
-                25.5125,
+                -23.695,
                 -9.0,
                 0.0
               ],
               [
-                36.3125,
-                0.0,
+                -30.175,
+                -14.4,
+                0.0
+              ]
+            ]
+          }
+        ],
+        "pattern": null,
+        "pattern_name": "SOLID",
+        "pattern_type": 1,
+        "seeds": [],
+        "solid_fill": 1,
+        "type": "HATCH"
+      },
+      {
+        "associative": 0,
+        "elevation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "extrusion": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "hatch_style": 1,
+        "layer": "MARKERS",
+        "paths": [
+          {
+            "closed": 1,
+            "flags": 3,
+            "vertices": [
+              [
+                18.25,
+                8.3875,
+                0.0
+              ],
+              [
+                23.65,
+                14.8675,
+                0.0
+              ],
+              [
+                29.05,
+                8.3875,
+                0.0
+              ]
+            ]
+          }
+        ],
+        "pattern": null,
+        "pattern_name": "SOLID",
+        "pattern_type": 1,
+        "seeds": [],
+        "solid_fill": 1,
+        "type": "HATCH"
+      },
+      {
+        "associative": 0,
+        "elevation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "extrusion": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "hatch_style": 1,
+        "layer": "MARKERS",
+        "paths": [
+          {
+            "closed": 1,
+            "flags": 3,
+            "vertices": [
+              [
+                32.1125,
+                -14.4,
+                0.0
+              ],
+              [
+                25.6325,
+                -9.0,
+                0.0
+              ],
+              [
+                32.1125,
+                -3.6,
                 0.0
               ]
             ]
@@ -33455,32 +33455,32 @@
       },
       {
         "center": [
-          -34.375,
-          -28.5,
-          0.0
-        ],
-        "layer": "MARKERS",
-        "radius": 6.0,
-        "type": "CIRCLE"
-      },
-      {
-        "center": [
-          -38.75,
-          4.1875,
-          0.0
-        ],
-        "layer": "MARKERS",
-        "radius": 6.0,
-        "type": "CIRCLE"
-      },
-      {
-        "center": [
-          36.3125,
+          -30.175,
           -9.0,
           0.0
         ],
         "layer": "MARKERS",
-        "radius": 6.0,
+        "radius": 3.6,
+        "type": "CIRCLE"
+      },
+      {
+        "center": [
+          23.65,
+          8.3875,
+          0.0
+        ],
+        "layer": "MARKERS",
+        "radius": 3.6,
+        "type": "CIRCLE"
+      },
+      {
+        "center": [
+          32.1125,
+          -9.0,
+          0.0
+        ],
+        "layer": "MARKERS",
+        "radius": 3.6,
         "type": "CIRCLE"
       },
       {
@@ -34504,78 +34504,78 @@
         "type": "LWPOLYLINE",
         "vertices": [
           [
-            -34.375,
-            -19.5,
+            -30.175,
+            -3.6,
             0.0,
             0.0,
             0.0
           ],
           [
-            -23.575,
-            -28.5,
-            0.0,
-            0.0,
-            0.0
-          ],
-          [
-            -34.375,
-            -37.5,
-            0.0,
-            0.0,
-            0.0
-          ]
-        ]
-      },
-      {
-        "flags": 1,
-        "layer": "MARKERS",
-        "type": "LWPOLYLINE",
-        "vertices": [
-          [
-            -47.75,
-            4.1875,
-            0.0,
-            0.0,
-            0.0
-          ],
-          [
-            -38.75,
-            14.9875,
-            0.0,
-            0.0,
-            0.0
-          ],
-          [
-            -29.75,
-            4.1875,
-            0.0,
-            0.0,
-            0.0
-          ]
-        ]
-      },
-      {
-        "flags": 1,
-        "layer": "MARKERS",
-        "type": "LWPOLYLINE",
-        "vertices": [
-          [
-            36.3125,
-            -18.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          [
-            25.5125,
+            -23.695,
             -9.0,
             0.0,
             0.0,
             0.0
           ],
           [
-            36.3125,
+            -30.175,
+            -14.4,
             0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "flags": 1,
+        "layer": "MARKERS",
+        "type": "LWPOLYLINE",
+        "vertices": [
+          [
+            18.25,
+            8.3875,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            23.65,
+            14.8675,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            29.05,
+            8.3875,
+            0.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "flags": 1,
+        "layer": "MARKERS",
+        "type": "LWPOLYLINE",
+        "vertices": [
+          [
+            32.1125,
+            -14.4,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            25.6325,
+            -9.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            32.1125,
+            -3.6,
             0.0,
             0.0,
             0.0

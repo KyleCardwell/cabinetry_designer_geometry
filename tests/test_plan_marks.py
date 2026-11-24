@@ -47,28 +47,28 @@ def test_an_elevation_marker_has_a_wide_triangle_behind_a_white_circle_and_lette
     triangle, fill, circle_fill, circle, letter = list(msp)
     assert all(entity.dxf.layer == "MARKERS" for entity in (triangle, fill, circle_fill, circle))
     assert triangle.closed
-    assert [_round(point) for point in triangle.get_points("xy")] == [(-9, 0), (0, 10.8), (9, 0)]
+    assert [_round(point) for point in triangle.get_points("xy")] == [(-5.4, 0), (0, 6.48), (5.4, 0)]
     assert (fill.dxf.solid_fill, fill.dxf.color) == (1, 256)
     [triangle_path] = fill.paths
     assert triangle_path.is_closed
-    assert [_round(point) for point in triangle_path.vertices] == [(-9, 0), (0, 10.8), (9, 0)]
+    assert [_round(point) for point in triangle_path.vertices] == [(-5.4, 0), (0, 6.48), (5.4, 0)]
     assert (circle_fill.dxf.solid_fill, circle_fill.dxf.color, circle_fill.dxf.hatch_style) == (1, 7, 0)
     assert circle_fill.rgb == (255, 255, 255)
     [circle_path] = circle_fill.paths
     [arc] = circle_path.edges
     assert arc.EDGE_TYPE == "ArcEdge"
-    assert (_round(arc.center), arc.radius, arc.start_angle, arc.end_angle, arc.ccw) == ((0, 0), 6, 0, 360, True)
-    assert (_round(circle.dxf.center), circle.dxf.radius) == ((0, 0), 6)
+    assert (_round(arc.center), round(arc.radius, 4), arc.start_angle, arc.end_angle, arc.ccw) == ((0, 0), 3.6, 0, 360, True)
+    assert (_round(circle.dxf.center), round(circle.dxf.radius, 4)) == ((0, 0), 3.6)
     assert (letter.dxf.layer, letter.dxf.style, letter.dxf.text, _round(letter.dxf.align_point)) == (
         "TEXT", "FF_TEXT", "A", (0, 0),
     )
-    assert letter.dxf.height == pytest.approx(4.8)
+    assert letter.dxf.height == pytest.approx(2.88)
     assert (letter.dxf.halign, letter.dxf.valign) == (1, 2)
 
 
 def test_marker_points_reach_the_triangle_tip_GC5_1():
     mark = PayloadPlanMark(kind="elevation", at=(0, 0), direction=(0, 1), text="A")
-    assert mark_points([mark], 24) == [(0, -10.8), (0, 10.8)]
+    assert mark_points([mark], 24) == [(0, -6.48), (0, 6.48)]
 
 
 def test_a_label_is_centred_text_at_dimension_size_turned_as_sent():

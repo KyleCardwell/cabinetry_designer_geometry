@@ -4,11 +4,11 @@ from ezdxf.enums import TextEntityAlignment
 
 from src.dxf.writer import DIMSTYLE_PAPER, TEXT_STYLE
 
-# Paper inches (SPEC-45.1); the designer's planMarks uses the same numbers to place markers.
-MARKER_RADIUS = 0.25
-MARKER_TIP = 0.45
-MARKER_HALF_BASE = 0.375
-MARKER_TEXT = 0.2
+# Paper inches (SPEC-45.1; GC5.2: 0.6x, the canvas's proportions); the designer's planMarks uses the same numbers to place markers.
+MARKER_RADIUS = 0.15
+MARKER_TIP = 0.27
+MARKER_HALF_BASE = 0.225
+MARKER_TEXT = 0.12
 
 
 def mark_points(marks, plot_scale) -> list:
