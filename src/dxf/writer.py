@@ -7,11 +7,13 @@ for writing Line2D segments to named layers.
 
 from __future__ import annotations
 from math import degrees
+from pathlib import Path
 from typing import TYPE_CHECKING
 import ezdxf
 from ezdxf import bbox
 from ezdxf import units
 from ezdxf.document import Drawing
+from ezdxf.fonts import fonts
 from ..models.geometry import Line2D
 
 if TYPE_CHECKING:
@@ -65,6 +67,12 @@ SHEET_LAYER_DEFS = {
 TEXT_STYLE = "FF_TEXT"
 TEXT_FONT = "arial.ttf"
 TEXT_FAMILY = "Arial"
+TITLE_STYLE = "FF_TITLE"
+TITLE_FONT = "ArchitectsDaughter-Regular.ttf"
+TITLE_FAMILY = "Architects Daughter"
+
+FONT_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+fonts.font_manager.scan_folder(FONT_DIR)
 
 # Space left around everything drawn, paper inches: 1/2" is 12" at 1/2" = 1'-0".
 DRAWING_PADDING = 0.5
@@ -107,6 +115,9 @@ def create_dxf_document(*, include_accessories: bool = False, include_legs: bool
 
     style = doc.styles.new(TEXT_STYLE, dxfattribs={"font": TEXT_FONT})
     style.set_extended_font_data(family=TEXT_FAMILY, italic=False, bold=False)
+    if include_sheet:
+        title_style = doc.styles.new(TITLE_STYLE, dxfattribs={"font": TITLE_FONT})
+        title_style.set_extended_font_data(family=TITLE_FAMILY, italic=False, bold=False)
 
     return doc
 

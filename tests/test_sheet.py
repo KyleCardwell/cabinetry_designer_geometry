@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 import ezdxf
 import pytest
+from ezdxf.enums import TextEntityAlignment
 from ezdxf.fonts import fonts
 from matplotlib.backends.backend_pdf import PdfPages
 from pydantic import ValidationError
@@ -15,8 +16,10 @@ from pypdf import PdfReader
 from src.drawing.bundle import draw
 from src.drawing.models import DrawingPayload, PayloadSheet
 from src.drawing.pdf import fit_page
-from src.drawing.sheet import make_sheet_doc, sheet_scale_label
-from src.dxf.writer import TEXT_FONT, TEXT_STYLE, create_dxf_document, doc_to_bytes
+from src.drawing.sheet import BlockItem, layout_room_block, make_sheet_doc, sheet_scale_label
+from src.dxf.writer import (
+    TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
+)
 from tests.test_drawing_frame import ELEVATIONS, PLAN
 
 
@@ -24,7 +27,7 @@ SHEET = {"jobTitle": "", "jobAddress": "", "date": "", "page": "", "revisions": 
 PAYLOAD = {**ELEVATIONS, "elevations": ELEVATIONS["elevations"][:1], "plan": PLAN, "sheet": SHEET}
 
 
-@pytest.mark.parametrize("case", ["border", "placement", "scale", "revisions", "newest revisions"])
+@pytest.mark.parametrize("case", ["border", "scale", "revisions", "newest revisions"])
 def test_sheet_geometry_and_title_values_sl1(case):
     """Hand-checked sheet anchors (SL1)."""
     if case == "scale":
@@ -32,24 +35,6 @@ def test_sheet_geometry_and_title_values_sl1(case):
             assert sheet_scale_label(scale) == label
             doc = make_sheet_doc([], PayloadSheet(**SHEET), scale)
             assert label in [e.dxf.text for e in doc.modelspace().query('TEXT[layer=="TITLE"]')]
-        return
-    if case == "placement":
-        views = []
-        for name, low, high in [
-            ("VIEW_A", (0, 0), (240, 120)),
-            ("VIEW_B", (-12, -6), (228, 114)),
-            ("VIEW_C", (0, 0), (400, 100)),
-        ]:
-            view = create_dxf_document()
-            view.modelspace().add_line(low, high)
-            view.header["$EXTMIN"] = (*low, 0)
-            view.header["$EXTMAX"] = (*high, 0)
-            views.append((name, view))
-        doc = make_sheet_doc(views, PayloadSheet(**SHEET), 24)
-        inserts = list(doc.modelspace().query("INSERT"))
-        assert [e.dxf.name for e in inserts] == ["VIEW_A", "VIEW_B", "VIEW_C"]
-        for entity, expected in zip(inserts, [(-420, 156, 0), (-168, 162, 0), (-420, 56, 0)]):
-            assert tuple(entity.dxf.insert) == expected
         return
 
     revisions = {
@@ -154,3 +139,68 @@ def test_sheet_payload_limits_values_and_rejects_unknown_keys_sl1():
     for sheet in invalid:
         with pytest.raises(ValidationError):
             DrawingPayload.model_validate({**PAYLOAD, "sheet": sheet})
+
+
+@pytest.mark.parametrize("case", ["rows", "inserts", "titles", "size"])
+def test_room_block_wraps_views_and_aligns_elevation_floors_sl3(case):
+    """Hand-checked room-block layout at plot scale 24 (SL3)."""
+    items = [
+        BlockItem("VIEW_PLAN", "plan", "Plan", (-6, -30), (234, 150)),
+        BlockItem("VIEW_A", "elevation", "Elevation A", (-18, -20), (282, 108)),
+        BlockItem("VIEW_B", "elevation", "Elevation B", (0, -8), (240, 96)),
+        BlockItem("VIEW_C", "elevation", "Elevation C", (0, -20), (360, 120)),
+    ]
+    layout = layout_room_block(items, (-420, 276), 793.5, 24)
+    if case == "rows":
+        rows = {}
+        for item in items:
+            floor = layout.inserts[item.name][1] + (item.low[1] if item.kind == "plan" else 0)
+            rows.setdefault(floor, []).append(item.name)
+        assert list(rows.values()) == [["VIEW_PLAN", "VIEW_A"], ["VIEW_B", "VIEW_C"]]
+    elif case == "inserts":
+        assert layout.inserts == {
+            "VIEW_PLAN": (-414, 105), "VIEW_A": (-150, 75),
+            "VIEW_B": (-420, -95), "VIEW_C": (-168, -95),
+        }
+    elif case == "titles":
+        assert layout.titles == [
+            ("Plan", (-300, 43)), ("Elevation A", (-18, 43)),
+            ("Elevation B", (-300, -127)), ("Elevation C", (12, -127)),
+        ]
+    else:
+        assert (layout.width, layout.height) == (612, 409)
+
+
+def test_sheet_title_style_uses_the_shipped_architects_daughter_font_sl3():
+    """Register the real font and add its style only to sheet documents (SL3)."""
+    assert fonts.font_manager.get_font_face(TITLE_FONT).family == "Architects Daughter"
+    sheet = create_dxf_document(include_sheet=True)
+    assert sheet.styles.get(TITLE_STYLE).dxf.font == TITLE_FONT
+    assert sheet.styles.get(TITLE_STYLE).get_extended_font_data() == ("Architects Daughter", False, False)
+    assert TITLE_STYLE not in create_dxf_document().styles
+
+
+def test_sheet_bundle_draws_underlined_room_and_view_titles_sl3():
+    """Use sheet titles above title-free imported view blocks (SL3)."""
+    result = draw({**PAYLOAD, "paperSize": "archD"})
+    with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
+        doc = ezdxf.read(io.StringIO(archive.read("sheet-1.dxf").decode("utf-8")))
+    titles = list(doc.modelspace().query('TEXT[layer=="TITLE"]'))
+    titles = [entity for entity in titles if entity.dxf.style == TITLE_STYLE]
+    assert [entity.dxf.text for entity in titles] == [PAYLOAD["room"]["name"], "Plan", "Elevation A"]
+    underlines = list(doc.modelspace().query('LINE[layer=="TITLE"]'))
+    assert len(underlines) == len(titles) == 3
+    for index, (title, line) in enumerate(zip(titles, underlines)):
+        align, anchor, _ = title.get_placement()
+        assert align == (TextEntityAlignment.LEFT if index == 0 else TextEntityAlignment.CENTER)
+        height = .375 if index == 0 else .25
+        assert title.dxf.height == height * 24
+        assert title.dxf.width == 1
+        width = fonts.make_font(TITLE_FONT, height).text_width(title.dxf.text) * 24
+        left = anchor.x if index == 0 else anchor.x - width / 2
+        y = anchor.y - .2 * height * 24
+        assert tuple(line.dxf.start) == pytest.approx((left, y, 0))
+        assert tuple(line.dxf.end) == pytest.approx((left + width, y, 0))
+    assert tuple(titles[0].dxf.insert) == (-420, 267, 0)
+    for name in ("VIEW_PLAN", "VIEW_A"):
+        assert not doc.blocks[name].query('TEXT[layer=="TEXT"]')

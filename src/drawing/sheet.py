@@ -1,19 +1,96 @@
-"""Full-size view blocks on a centred Arch D sheet (SL1)."""
+"""Room blocks on a centred Arch D sheet (SL1, SL3)."""
 
 import logging
+from dataclasses import dataclass
+from typing import Literal
 
 from ezdxf import xref
 from ezdxf.document import Drawing
 from ezdxf.enums import TextEntityAlignment
 from ezdxf.fonts import fonts
 
-from src.dxf.writer import TEXT_FONT, TEXT_STYLE, create_dxf_document, frame_drawing
+from src.dxf.writer import (
+    TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, frame_drawing,
+)
 
 from .logo import add_logo
 from .models import PayloadSheet
 
 
 logger = logging.getLogger(__name__)
+
+# Room-block distances in paper inches.
+ROOM_TITLE_HEIGHT = 0.375
+ROOM_TITLE_BAND = 0.875
+VIEW_TITLE_HEIGHT = 0.25
+VIEW_TITLE_DROP = 0.5
+VIEW_GAP = 0.5
+ROW_GAP = 0.75
+BLOCK_BOTTOM = 0.25
+
+
+@dataclass(frozen=True)
+class BlockItem:
+    """A named view's drawn extents in model inches, without frame padding."""
+
+    name: str
+    kind: Literal["plan", "elevation"]
+    title: str
+    low: tuple[float, float]
+    high: tuple[float, float]
+
+
+@dataclass(frozen=True)
+class BlockLayout:
+    """View inserts, title baseline centres and total block size in model inches."""
+
+    inserts: dict[str, tuple[float, float]]
+    titles: list[tuple[str, tuple[float, float]]]
+    width: float
+    height: float
+
+
+def layout_room_block(
+    items: list[BlockItem], top_left: tuple[float, float], max_width: float, plot_scale: float,
+) -> BlockLayout:
+    """Wrap items in order and align each row's elevations on their model floor."""
+    block_left, block_top = top_left
+    rows: list[list[BlockItem]] = []
+    left = block_left
+    for item in items:
+        width = item.high[0] - item.low[0]
+        if not rows or (rows[-1] and left + width > block_left + max_width):
+            rows.append([])
+            left = block_left
+        rows[-1].append(item)
+        left += width + VIEW_GAP * plot_scale
+
+    inserts, titles = {}, []
+    rightmost = block_left
+    row_top = block_top - ROOM_TITLE_BAND * plot_scale
+    baseline = row_top
+    for row in rows:
+        floor = row_top - max(
+            item.high[1] - item.low[1] if item.kind == "plan" else item.high[1]
+            for item in row
+        )
+        lowest = floor - max(
+            0 if item.kind == "plan" else max(0, -item.low[1]) for item in row
+        )
+        baseline = lowest - VIEW_TITLE_DROP * plot_scale
+        left = block_left
+        for item in row:
+            width = item.high[0] - item.low[0]
+            inserts[item.name] = (
+                left - item.low[0], floor - item.low[1] if item.kind == "plan" else floor,
+            )
+            titles.append((item.title, (left + width / 2, baseline)))
+            rightmost = max(rightmost, left + width)
+            left += width + VIEW_GAP * plot_scale
+        row_top = baseline - ROW_GAP * plot_scale
+    return BlockLayout(inserts, titles, rightmost - block_left,
+                       block_top - (baseline - BLOCK_BOTTOM * plot_scale))
+
 
 # Paper inches, copied from the shop's 24 x 36 template; arcs run counter-clockwise.
 BORDER_LINES = (
@@ -107,30 +184,46 @@ def _draw_template(doc: Drawing, sheet: PayloadSheet, plot_scale: float) -> None
         _title_text(doc, text, (16.6875, 10.875 - .375 * n), .3, plot_scale, slot=1.5)
 
 
-def make_sheet_doc(views: list[tuple[str, Drawing]], sheet: PayloadSheet, plot_scale: float) -> Drawing:
-    """Import views once in payload order and frame all sheet geometry without padding."""
+def _room_block_title(doc, text, anchor, height, plot_scale, *, align):
+    if not text:
+        return
+    msp = doc.modelspace()
+    msp.add_text(text, dxfattribs={
+        "layer": "TITLE", "style": TITLE_STYLE, "height": height * plot_scale,
+    }).set_placement(anchor, align=align)
+    width = fonts.make_font(TITLE_FONT, height).text_width(text) * plot_scale
+    left = anchor[0] - width / 2 if align == TextEntityAlignment.CENTER else anchor[0]
+    y = anchor[1] - 0.2 * height * plot_scale
+    msp.add_line((left, y), (left + width, y), dxfattribs={"layer": "TITLE"})
+
+
+def make_sheet_doc(
+    views: list[tuple[BlockItem, Drawing]], sheet: PayloadSheet, plot_scale: float,
+    *, room_name: str = "",
+) -> Drawing:
+    """Import title-free views and draw their room block at the drawable area's top left."""
     doc = create_dxf_document(include_sheet=True)
     _draw_template(doc, sheet, plot_scale)
     if sheet.logoSvg is not None:
         add_logo(doc, sheet.logoSvg, plot_scale)
-    left_edge, right_edge = -17.5 * plot_scale, 15.5625 * plot_scale
-    left, top = left_edge, 11.5 * plot_scale
-    row_height = 0.0
-    for name, view in views:
-        low, high = view.header["$EXTMIN"], view.header["$EXTMAX"]
-        width, height = high[0] - low[0], high[1] - low[1]
-        if left != left_edge and left + width > right_edge:
-            left, top = left_edge, top - row_height
-            row_height = 0.0
-        if left + width > right_edge or top - height < -11.5 * plot_scale:
-            logger.warning("Sheet view %s exceeds the drawable area; keeping it full size", name)
-        block = doc.blocks.new(name)
+    top_left = (-17.5 * plot_scale, 11.5 * plot_scale)
+    max_width = 33.0625 * plot_scale
+    layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale)
+    if layout.width > max_width or layout.height > 23 * plot_scale:
+        logger.warning("Sheet room block %s exceeds the drawable area; keeping it full size", room_name)
+    for item, view in views:
+        block = doc.blocks.new(item.name)
         loader = xref.Loader(view, doc, conflict_policy=xref.ConflictPolicy.KEEP)
         loader.load_modelspace(target_layout=block, filter_fn=lambda e: e.dxf.layer != "FRAME")
         loader.execute()
-        doc.modelspace().add_blockref(name, (left - low[0], top - high[1]))
-        left += width
-        row_height = max(row_height, height)
+        doc.modelspace().add_blockref(item.name, layout.inserts[item.name])
+    _room_block_title(
+        doc, room_name, (top_left[0], top_left[1] - ROOM_TITLE_HEIGHT * plot_scale),
+        ROOM_TITLE_HEIGHT, plot_scale, align=TextEntityAlignment.LEFT,
+    )
+    for title, anchor in layout.titles:
+        _room_block_title(doc, title, anchor, VIEW_TITLE_HEIGHT, plot_scale,
+                          align=TextEntityAlignment.CENTER)
     frame_drawing(doc, plot_scale, padding=0)
     doc.update_extents()
     return doc

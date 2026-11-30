@@ -190,6 +190,7 @@ def _add_face_outline(modelspace, x, length, height, hidden=None) -> None:
 
 def make_elevation_doc(
     elevation: PayloadElevation, room: PayloadRoom, plot_scale: float = DEFAULT_PLOT_SCALE,
+    *, titles: bool = True,
 ) -> Drawing:
     doc = create_dxf_document(
         include_accessories=any(record.kind == "accessory" for record in elevation.shapes),
@@ -395,26 +396,27 @@ def make_elevation_doc(
     add_dimensions(modelspace, elevation.dimensions)
     add_marks(modelspace, elevation.marks, plot_scale)
 
-    # The title sits under the lowest horizontal dimension line or moved text (SPEC-43, 43.1, 43.2); with none, where it always has.
-    low = min([
-        0.0,
-        *(dimension.at for dimension in elevation.dimensions if dimension.orientation == "horizontal"),
-        *(dimension.textZ for dimension in elevation.dimensions
-          if dimension.orientation == "horizontal" and dimension.textZ is not None),
-    ])
+    if titles:
+        # The title sits under the lowest horizontal dimension line or moved text (SPEC-43, 43.1, 43.2); with none, where it always has.
+        low = min([
+            0.0,
+            *(dimension.at for dimension in elevation.dimensions if dimension.orientation == "horizontal"),
+            *(dimension.textZ for dimension in elevation.dimensions
+              if dimension.orientation == "horizontal" and dimension.textZ is not None),
+        ])
 
-    wall_label = elevation.wallLabel
-    if elevation.side == "back":
-        wall_label += " (back)"
-    for text, position, height in [
-        (elevation.title.upper(), (0, low - 12), 4),
-        (wall_label, (0, low - 18), 3),
-        (room.name, (0, low - 23), 3),
-    ]:
-        modelspace.add_text(
-            text,
-            dxfattribs={"layer": "TEXT", "style": TEXT_STYLE, "insert": position, "height": height},
-        )
+        wall_label = elevation.wallLabel
+        if elevation.side == "back":
+            wall_label += " (back)"
+        for text, position, height in [
+            (elevation.title.upper(), (0, low - 12), 4),
+            (wall_label, (0, low - 18), 3),
+            (room.name, (0, low - 23), 3),
+        ]:
+            modelspace.add_text(
+                text,
+                dxfattribs={"layer": "TEXT", "style": TEXT_STYLE, "insert": position, "height": height},
+            )
 
     add_part_numbers(modelspace, elevation.partNumbers)
     frame_drawing(doc, plot_scale)

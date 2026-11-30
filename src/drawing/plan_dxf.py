@@ -72,6 +72,7 @@ def dimension_points(dimensions) -> list:
 
 def make_plan_doc(
     plan: PayloadPlan, room: PayloadRoom, plot_scale: float = DEFAULT_PLOT_SCALE,
+    *, titles: bool = True,
 ) -> Drawing:
     doc = create_dxf_document(include_legs=bool(plan.shapes))
     add_dimstyle(doc, plot_scale)
@@ -120,7 +121,7 @@ def make_plan_doc(
 
     points = [point for part in plan.parts for point in part.points]
     points.extend(point[:2] for shape in plan.shapes for loop in shape.loops for point in loop.points)
-    if points:
+    if points and titles:
         left = min(x for x, _ in points)
         low = min(y for _, y in points + dimension_points(plan.dimensions) + mark_points(plan.marks, plot_scale))
         for text, position, height in [
