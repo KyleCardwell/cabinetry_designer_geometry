@@ -144,7 +144,7 @@ def test_sheet_payload_limits_values_and_rejects_unknown_keys_sl1():
     """Validate the optional title-block payload contract (SL1)."""
     limits = {"jobTitle": 80, "jobAddress": 120, "date": 20, "page": 10}
     valid = {**{key: "X" * limit for key, limit in limits.items()}, "revisions": ["R" * 80] * 50}
-    assert DrawingPayload.model_validate({**PAYLOAD, "sheet": valid}).sheet.model_dump() == valid
+    assert DrawingPayload.model_validate({**PAYLOAD, "sheet": valid}).sheet.model_dump(exclude_none=True) == valid
     invalid = [
         *[{**SHEET, key: "X" * (limit + 1)} for key, limit in limits.items()],
         {**SHEET, "revisions": ["R"] * 51},

@@ -9,6 +9,7 @@ from ezdxf.fonts import fonts
 
 from src.dxf.writer import TEXT_FONT, TEXT_STYLE, create_dxf_document, frame_drawing
 
+from .logo import add_logo
 from .models import PayloadSheet
 
 
@@ -110,6 +111,8 @@ def make_sheet_doc(views: list[tuple[str, Drawing]], sheet: PayloadSheet, plot_s
     """Import views once in payload order and frame all sheet geometry without padding."""
     doc = create_dxf_document(include_sheet=True)
     _draw_template(doc, sheet, plot_scale)
+    if sheet.logoSvg is not None:
+        add_logo(doc, sheet.logoSvg, plot_scale)
     left_edge, right_edge = -17.5 * plot_scale, 15.5625 * plot_scale
     left, top = left_edge, 11.5 * plot_scale
     row_height = 0.0

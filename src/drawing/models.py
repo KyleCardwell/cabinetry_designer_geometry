@@ -503,7 +503,10 @@ class PayloadPlan(BaseModel):
 
 
 class PayloadSheet(BaseModel):
-    """Arch D title-block values, printed as sent; revisions are oldest first (SL1)."""
+    """Arch D title-block values; logoSvg is optional SVG file text (SL2).
+
+    Other values print as sent; revisions are oldest first (SL1).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -512,6 +515,7 @@ class PayloadSheet(BaseModel):
     date: str = Field(max_length=20)
     page: str = Field(max_length=10)
     revisions: list[Annotated[str, Field(max_length=80)]] = Field(max_length=50)
+    logoSvg: str | None = Field(default=None, max_length=500_000)
 
 
 class DrawingPayload(BaseModel):
