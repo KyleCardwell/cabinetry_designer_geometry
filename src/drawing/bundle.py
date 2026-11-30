@@ -11,6 +11,7 @@ from .elevation_dxf import make_elevation_doc
 from .models import DrawingPayload
 from .pdf import render_pdf
 from .plan_dxf import make_plan_doc
+from .sheet import make_sheet_doc
 
 
 def draw(payload: dict) -> dict:
@@ -26,7 +27,14 @@ def draw(payload: dict) -> dict:
         doc = make_elevation_doc(elevation, model.room, plot_scale)
         files.append((f"elevation-{elevation.letter}.dxf", doc_to_bytes(doc)))
         docs.append(doc)
-    if docs:
+    if model.sheet is not None:
+        names = (["VIEW_PLAN"] if model.plan is not None else []) + [
+            f"VIEW_{elevation.letter}" for elevation in model.elevations
+        ]
+        sheet_doc = make_sheet_doc(list(zip(names, docs)), model.sheet, plot_scale)
+        files.append(("sheet-1.dxf", doc_to_bytes(sheet_doc)))
+        files.append(("drawings.pdf", render_pdf([sheet_doc], "archD", plot_scale, sheet=True)))
+    elif docs:
         files.append(("drawings.pdf", render_pdf(
             docs, model.paperSize or "letter", plot_scale, revision=model.room.revision,
         )))

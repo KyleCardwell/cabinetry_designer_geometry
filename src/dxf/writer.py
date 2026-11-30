@@ -56,6 +56,7 @@ LAYER_DEFS = {
 # Optional layers stay separate so documents without shapes keep their bytes.
 ACCESSORY_LAYER_DEFS = {"ACCESSORIES": (7, "CONTINUOUS", 13)}
 LEG_LAYER_DEFS = {"LEGS": (7, "CONTINUOUS", 18)}
+SHEET_LAYER_DEFS = {"BORDER": (7, "CONTINUOUS", 35), "TITLE": (7, "CONTINUOUS", 18)}
 
 # Every label and dimension uses one text style (SPEC-43.1). The DXF names the font; the viewer supplies it.
 TEXT_STYLE = "FF_TEXT"
@@ -66,7 +67,8 @@ TEXT_FAMILY = "Arial"
 DRAWING_PADDING = 0.5
 
 
-def create_dxf_document(*, include_accessories: bool = False, include_legs: bool = False) -> Drawing:
+def create_dxf_document(*, include_accessories: bool = False, include_legs: bool = False,
+                        include_sheet: bool = False) -> Drawing:
     """Create a new DXF document with standard layers and linetypes."""
     doc = ezdxf.new("R2010")
     doc.units = units.IN
@@ -94,7 +96,8 @@ def create_dxf_document(*, include_accessories: bool = False, include_legs: bool
 
     # Create layers
     layer_defs = (LAYER_DEFS | (ACCESSORY_LAYER_DEFS if include_accessories else {})
-                  | (LEG_LAYER_DEFS if include_legs else {}))
+                  | (LEG_LAYER_DEFS if include_legs else {})
+                  | (SHEET_LAYER_DEFS if include_sheet else {}))
     for layer_name, (color, linetype, lineweight) in layer_defs.items():
         doc.layers.add(layer_name, color=color, linetype=linetype, lineweight=lineweight)
     doc.layers.get("FRAME").dxf.plot = 1
@@ -188,12 +191,12 @@ def add_text(
     )
 
 
-def frame_drawing(doc: Drawing, plot_scale: float) -> None:
-    """Extents, limits and the opening view: everything drawn, dimensions and text included, plus the padding."""
+def frame_drawing(doc: Drawing, plot_scale: float, *, padding: float = DRAWING_PADDING) -> None:
+    """Frame all geometry with paper-inch padding; zero padding adds no FRAME points."""
     extents = bbox.extents(doc.modelspace())
     if not extents.has_data:
         return
-    pad = DRAWING_PADDING * plot_scale
+    pad = padding * plot_scale
     x0, y0 = extents.extmin.x - pad, extents.extmin.y - pad
     x1, y1 = extents.extmax.x + pad, extents.extmax.y + pad
     # ezdxf copies these into $EXTMIN/$EXTMAX/$LIMMIN/$LIMMAX when it writes; setting the header directly gets overwritten.
@@ -206,8 +209,9 @@ def frame_drawing(doc: Drawing, plot_scale: float) -> None:
         center=((x0 + x1) / 2, (y0 + y1) / 2),
         dxfattribs={"aspect_ratio": (x1 - x0) / (y1 - y0)},
     )
-    for corner in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
-        doc.modelspace().add_point(corner, dxfattribs={"layer": "FRAME"})
+    if padding:
+        for corner in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+            doc.modelspace().add_point(corner, dxfattribs={"layer": "FRAME"})
 
 
 def doc_to_bytes(doc: Drawing) -> bytes:

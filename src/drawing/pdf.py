@@ -2,6 +2,7 @@
 
 import io
 import logging
+from math import isclose
 
 from ezdxf.addons.drawing import Frontend, RenderContext
 from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration, LineweightPolicy
@@ -28,7 +29,7 @@ def fit_page(frame_w: float, frame_h: float, paper: str, plot_scale: float) -> t
         for w, h in orientations
     ]
     for (w, h), scale in zip(orientations, required):
-        if scale <= plot_scale:
+        if scale <= plot_scale or isclose(scale, plot_scale, rel_tol=1e-9):
             return w, h, plot_scale, True
     index = 0 if required[0] <= required[1] else 1
     w, h = orientations[index]
@@ -45,8 +46,11 @@ def scale_label(plot_scale: float, to_scale: bool) -> str:
     return f"SCALE 1:{plot_scale:g}"
 
 
-def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str | None = None) -> bytes:
-    """Render one page per document; log scale notes and nonblank revision labels."""
+def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str | None = None,
+               *, sheet: bool = False) -> bytes:
+    """Render documents; sheets use Arch D with their own title-block notes."""
+    if sheet:
+        paper = "archD"
     buffer = io.BytesIO()
     available_fonts = {font.name for font in font_manager.fontManager.ttflist}
     note_family = next(
@@ -74,15 +78,18 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
             Frontend(RenderContext(doc), backend, config=config).draw_layout(
                 doc.modelspace(), finalize=False,
             )
-            label = scale_label(plot_scale, to_scale)
-            fig.text(
-                w - 3 / 16, 3 / 16, label,
-                transform=fig.dpi_scale_trans, ha="right", va="bottom",
-                family=note_family,
-                fontsize=72 / 8, color="black",
-            )
-            logger.info("PDF page %d scale note: %s", page, label)
-            if revision and revision.strip():
+            if not sheet:
+                label = scale_label(plot_scale, to_scale)
+                fig.text(
+                    w - 3 / 16, 3 / 16, label,
+                    transform=fig.dpi_scale_trans, ha="right", va="bottom",
+                    family=note_family,
+                    fontsize=72 / 8, color="black",
+                )
+                logger.info("PDF page %d scale note: %s", page, label)
+            elif not to_scale:
+                logger.warning("PDF sheet page %d: NOT TO SCALE", page)
+            if not sheet and revision and revision.strip():
                 fig.text(
                     3 / 16, 3 / 16, revision,
                     transform=fig.dpi_scale_trans, ha="left", va="bottom",

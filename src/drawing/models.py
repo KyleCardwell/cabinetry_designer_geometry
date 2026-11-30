@@ -502,6 +502,18 @@ class PayloadPlan(BaseModel):
     marks: list[PayloadPlanMark] = []
 
 
+class PayloadSheet(BaseModel):
+    """Arch D title-block values, printed as sent; revisions are oldest first (SL1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    jobTitle: str = Field(max_length=80)
+    jobAddress: str = Field(max_length=120)
+    date: str = Field(max_length=20)
+    page: str = Field(max_length=10)
+    revisions: list[Annotated[str, Field(max_length=80)]] = Field(max_length=50)
+
+
 class DrawingPayload(BaseModel):
     """Drawing request; paperSize selects PDF paper, defaulting to letter when omitted."""
 
@@ -516,3 +528,6 @@ class DrawingPayload(BaseModel):
     paperSize: Literal["letter", "ledger", "archD"] | None = None
     # The room in plan (SPEC-44). None draws no plan.dxf, so a payload without it round-trips.
     plan: PayloadPlan | None = None
+    sheet: PayloadSheet | None = Field(
+        default=None, description="Optional Arch D sheet and title block; absent keeps separate view pages (SL1).",
+    )
