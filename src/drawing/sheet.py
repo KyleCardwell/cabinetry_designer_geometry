@@ -1,4 +1,4 @@
-"""Room blocks on a centred Arch D sheet (SL1, SL3)."""
+"""Room blocks and specification boxes on a centred Arch D sheet (SL1, SL3, SL4)."""
 
 import logging
 from dataclasses import dataclass
@@ -14,7 +14,7 @@ from src.dxf.writer import (
 )
 
 from .logo import add_logo
-from .models import PayloadSheet
+from .models import PayloadSheet, PayloadSheetSpec
 
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,12 @@ VIEW_TITLE_DROP = 0.5
 VIEW_GAP = 0.5
 ROW_GAP = 0.75
 BLOCK_BOTTOM = 0.25
+SPEC_ROW = 0.375
+SPEC_TEXT = 0.1875
+SPEC_PAD = 0.125
+SPEC_VALUE_MIN = 3.0
+SPEC_VALUE_MAX = 9.0
+SPEC_GAP = 0.5
 
 
 @dataclass(frozen=True)
@@ -42,16 +48,20 @@ class BlockItem:
 
 @dataclass(frozen=True)
 class BlockLayout:
-    """View inserts, title baseline centres and total block size in model inches."""
+    """View inserts, titles, optional spec origin and block size in model inches."""
 
     inserts: dict[str, tuple[float, float]]
     titles: list[tuple[str, tuple[float, float]]]
     width: float
     height: float
+    spec_origin: tuple[float, float] | None
+    title_anchor: tuple[float, float]
+    title_align: TextEntityAlignment
 
 
 def layout_room_block(
     items: list[BlockItem], top_left: tuple[float, float], max_width: float, plot_scale: float,
+    spec_size: tuple[float, float] | None = None,
 ) -> BlockLayout:
     """Wrap items in order and align each row's elevations on their model floor."""
     block_left, block_top = top_left
@@ -68,6 +78,8 @@ def layout_room_block(
     inserts, titles = {}, []
     rightmost = block_left
     row_top = block_top - ROOM_TITLE_BAND * plot_scale
+    if spec_size is not None:
+        row_top -= spec_size[1] + SPEC_GAP * plot_scale
     baseline = row_top
     for row in rows:
         floor = row_top - max(
@@ -88,8 +100,85 @@ def layout_room_block(
             rightmost = max(rightmost, left + width)
             left += width + VIEW_GAP * plot_scale
         row_top = baseline - ROW_GAP * plot_scale
-    return BlockLayout(inserts, titles, rightmost - block_left,
-                       block_top - (baseline - BLOCK_BOTTOM * plot_scale))
+    width = rightmost - block_left
+    spec_origin = None
+    title_anchor = (block_left, block_top - ROOM_TITLE_HEIGHT * plot_scale)
+    title_align = TextEntityAlignment.LEFT
+    if spec_size is not None:
+        block_width = max(width, spec_size[0])
+        shift = (block_width - width) / 2
+        inserts = {name: (x + shift, y) for name, (x, y) in inserts.items()}
+        titles = [(title, (x + shift, y)) for title, (x, y) in titles]
+        spec_origin = (block_left + (block_width - spec_size[0]) / 2,
+                       block_top - ROOM_TITLE_BAND * plot_scale)
+        title_anchor = (spec_origin[0] + spec_size[0] / 2, title_anchor[1])
+        title_align = TextEntityAlignment.CENTER
+        width = block_width
+    return BlockLayout(inserts, titles, width,
+                       block_top - (baseline - BLOCK_BOTTOM * plot_scale),
+                       spec_origin, title_anchor, title_align)
+
+
+def _spec_fields(spec: PayloadSheetSpec) -> list[tuple[str, list[str]]]:
+    return [
+        (label, [value.strip().upper() or "TBD" for value in values])
+        for label, values in (
+            ("Wood", [spec.wood]), ("Finish", [spec.finish]),
+            ("Door/Drawer Detail", spec.doorDetail or [""]),
+            ("Interiors", [spec.interiors]), ("Drawers", [spec.drawers]),
+        )
+    ]
+
+
+def _spec_column_widths(fields: list[tuple[str, list[str]]]) -> tuple[float, float]:
+    label_font = fonts.make_font(TITLE_FONT, SPEC_TEXT)
+    value_font = fonts.make_font(TEXT_FONT, SPEC_TEXT)
+    label_width = max(label_font.text_width(label) for label, _ in fields) + 2 * SPEC_PAD
+    value_width = max(value_font.text_width(value) for _, values in fields for value in values)
+    return label_width, min(SPEC_VALUE_MAX, max(SPEC_VALUE_MIN, value_width + 2 * SPEC_PAD))
+
+
+def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, float]:
+    """Measure the specification box in model inches without creating drawing entities."""
+    fields = _spec_fields(spec)
+    return (sum(_spec_column_widths(fields)) * plot_scale,
+            sum(len(values) for _, values in fields) * SPEC_ROW * plot_scale)
+
+
+def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
+                   top_left: tuple[float, float], plot_scale: float) -> None:
+    fields = _spec_fields(spec)
+    label_width, value_width = _spec_column_widths(fields)
+    width, height = spec_box_size(spec, plot_scale)
+    left, top = top_left
+    right, bottom = left + width, top - height
+    divider = left + label_width * plot_scale
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(left, top), (right, top), (right, bottom), (left, bottom)],
+                       close=True, dxfattribs={"layer": "SPEC"})
+    msp.add_line((divider, top), (divider, bottom), dxfattribs={"layer": "SPEC"})
+    line_top = top
+    for field_index, (label, values) in enumerate(fields):
+        if field_index:
+            msp.add_line((left, line_top), (right, line_top), dxfattribs={"layer": "SPEC"})
+        for index, value in enumerate(values):
+            line_bottom = line_top - SPEC_ROW * plot_scale
+            baseline = line_bottom + (SPEC_ROW - SPEC_TEXT) / 2 * plot_scale
+            if index == 0:
+                msp.add_text(label, dxfattribs={
+                    "layer": "SPEC", "style": TITLE_STYLE, "height": SPEC_TEXT * plot_scale,
+                }).set_placement((left + SPEC_PAD * plot_scale, baseline),
+                                 align=TextEntityAlignment.LEFT)
+            measured = fonts.make_font(TEXT_FONT, SPEC_TEXT).text_width(value)
+            slot = value_width - 2 * SPEC_PAD
+            width_factor = max(0.5, slot / measured) if measured > slot else 1.0
+            msp.add_text(value, dxfattribs={
+                "layer": "SPEC", "style": TEXT_STYLE, "height": SPEC_TEXT * plot_scale,
+                "width": width_factor,
+                "color": 1 if value == "TBD" else 256,
+            }).set_placement((divider + SPEC_PAD * plot_scale, baseline),
+                             align=TextEntityAlignment.LEFT)
+            line_top = line_bottom
 
 
 # Paper inches, copied from the shop's 24 x 36 template; arcs run counter-clockwise.
@@ -208,7 +297,9 @@ def make_sheet_doc(
         add_logo(doc, sheet.logoSvg, plot_scale)
     top_left = (-17.5 * plot_scale, 11.5 * plot_scale)
     max_width = 33.0625 * plot_scale
-    layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale)
+    spec_size = spec_box_size(sheet.spec, plot_scale) if sheet.spec is not None else None
+    layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale,
+                               spec_size=spec_size)
     if layout.width > max_width or layout.height > 23 * plot_scale:
         logger.warning("Sheet room block %s exceeds the drawable area; keeping it full size", room_name)
     for item, view in views:
@@ -218,9 +309,11 @@ def make_sheet_doc(
         loader.execute()
         doc.modelspace().add_blockref(item.name, layout.inserts[item.name])
     _room_block_title(
-        doc, room_name, (top_left[0], top_left[1] - ROOM_TITLE_HEIGHT * plot_scale),
-        ROOM_TITLE_HEIGHT, plot_scale, align=TextEntityAlignment.LEFT,
+        doc, room_name, layout.title_anchor,
+        ROOM_TITLE_HEIGHT, plot_scale, align=layout.title_align,
     )
+    if sheet.spec is not None:
+        _draw_spec_box(doc, sheet.spec, layout.spec_origin, plot_scale)
     for title, anchor in layout.titles:
         _room_block_title(doc, title, anchor, VIEW_TITLE_HEIGHT, plot_scale,
                           align=TextEntityAlignment.CENTER)

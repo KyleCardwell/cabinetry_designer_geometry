@@ -502,6 +502,18 @@ class PayloadPlan(BaseModel):
     marks: list[PayloadPlanMark] = []
 
 
+class PayloadSheetSpec(BaseModel):
+    """Required room specification values; blank values print as TBD on the sheet (SL4)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    wood: str = Field(max_length=80)
+    finish: str = Field(max_length=80)
+    interiors: str = Field(max_length=80)
+    drawers: str = Field(max_length=80)
+    doorDetail: list[Annotated[str, Field(max_length=120)]] = Field(max_length=10)
+
+
 class PayloadSheet(BaseModel):
     """Arch D title-block values; logoSvg is optional SVG file text (SL2).
 
@@ -516,6 +528,9 @@ class PayloadSheet(BaseModel):
     page: str = Field(max_length=10)
     revisions: list[Annotated[str, Field(max_length=80)]] = Field(max_length=50)
     logoSvg: str | None = Field(default=None, max_length=500_000)
+    spec: PayloadSheetSpec | None = Field(
+        default=None, description="Optional room specification box above the views (SL4).",
+    )
 
 
 class DrawingPayload(BaseModel):
