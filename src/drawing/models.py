@@ -520,14 +520,17 @@ class PayloadPlan(BaseModel):
 
 
 class PayloadSheetSpec(BaseModel):
-    """Required room specification values; blank values print as TBD on the sheet (SL4)."""
+    """Room specs; null interiors/drawers and empty doorDetail omit those sections.
+
+    Blank strings print as TBD on the sheet (SL4.1).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     wood: str = Field(max_length=80)
     finish: str = Field(max_length=80)
-    interiors: str = Field(max_length=80)
-    drawers: str = Field(max_length=80)
+    interiors: str | None = Field(max_length=80)
+    drawers: str | None = Field(max_length=80)
     doorDetail: list[Annotated[str, Field(max_length=120)]] = Field(max_length=10)
 
 

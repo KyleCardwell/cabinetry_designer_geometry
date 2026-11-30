@@ -195,7 +195,7 @@ def test_sheet_bundle_draws_underlined_room_and_view_titles_sl3():
     for index, (title, line) in enumerate(zip(titles, underlines)):
         align, anchor, _ = title.get_placement()
         assert align == (TextEntityAlignment.LEFT if index == 0 else TextEntityAlignment.CENTER)
-        height = .375 if index == 0 else .25
+        height = .25
         assert title.dxf.height == height * 24
         assert title.dxf.width == 1
         width = fonts.make_font(TITLE_FONT, height).text_width(title.dxf.text) * 24
@@ -203,14 +203,14 @@ def test_sheet_bundle_draws_underlined_room_and_view_titles_sl3():
         y = anchor.y - .2 * height * 24
         assert tuple(line.dxf.start) == pytest.approx((left, y, 0))
         assert tuple(line.dxf.end) == pytest.approx((left + width, y, 0))
-    assert tuple(titles[0].dxf.insert) == (-420, 267, 0)
+    assert tuple(titles[0].dxf.insert) == (-420, 270, 0)
     for name in ("VIEW_PLAN", "VIEW_A"):
         assert not doc.blocks[name].query('TEXT[layer=="TEXT"]')
 
 
 @pytest.mark.parametrize("case", ["views wider than box", "box wider than views"])
-def test_spec_box_centres_room_title_and_offsets_view_rows_sl4(case):
-    """Hand-checked spec-box layout at plot scale 24 (SL4)."""
+def test_spec_box_centres_room_title_and_offsets_view_rows_sl4_1(case):
+    """Hand-checked spec-box layout at plot scale 24 (SL4.1)."""
     items = [
         BlockItem("VIEW_PLAN", "plan", "Plan", (-6, -30), (234, 150)),
         BlockItem("VIEW_A", "elevation", "Elevation A", (-18, -20), (282, 108)),
@@ -219,21 +219,21 @@ def test_spec_box_centres_room_title_and_offsets_view_rows_sl4(case):
     ]
     if case == "views wider than box":
         spec_size = (144, 54)
-        origin, anchor, size = (-186, 255), (-114, 267), (612, 475)
+        origin, anchor, size = (-186, 266.25), (-114, 270), (612, 463.75)
         inserts = {
-            "VIEW_PLAN": (-414, 39), "VIEW_A": (-150, 9),
-            "VIEW_B": (-420, -161), "VIEW_C": (-168, -161),
+            "VIEW_PLAN": (-414, 50.25), "VIEW_A": (-150, 20.25),
+            "VIEW_B": (-420, -149.75), "VIEW_C": (-168, -149.75),
         }
         titles = [
-            ("Plan", (-300, -23)), ("Elevation A", (-18, -23)),
-            ("Elevation B", (-300, -193)), ("Elevation C", (12, -193)),
+            ("Plan", (-300, -11.75)), ("Elevation A", (-18, -11.75)),
+            ("Elevation B", (-300, -181.75)), ("Elevation C", (12, -181.75)),
         ]
     else:
         items = items[2:3]
         spec_size = (360, 54)
-        origin, anchor, size = (-420, 255), (-240, 267), (360, 209)
-        inserts = {"VIEW_B": (-360, 93)}
-        titles = [("Elevation B", (-240, 73))]
+        origin, anchor, size = (-420, 266.25), (-240, 270), (360, 197.75)
+        inserts = {"VIEW_B": (-360, 104.25)}
+        titles = [("Elevation B", (-240, 84.25))]
     layout = layout_room_block(items, (-420, 276), 793.5, 24, spec_size=spec_size)
     assert layout.spec_origin == origin
     assert layout.title_anchor == anchor
@@ -243,59 +243,105 @@ def test_spec_box_centres_room_title_and_offsets_view_rows_sl4(case):
     assert (layout.width, layout.height) == size
 
 
-def test_spec_box_draws_field_labels_and_uppercase_values_with_red_tbd_sl4():
-    """Draw the multiline door detail as one field in the specification box (SL4)."""
-    spec = {
-        "wood": "maple - wire brushed", "finish": "",
-        "doorDetail": ["A: 110 - OGEE EDGE", "B: Slab - SQUARE EDGE"],
-        "interiors": "Prefinished maple ply", "drawers": "Baltic Birch",
-    }
+FULL_SPEC = {
+    "wood": "MAPLE", "finish": "", "doorDetail": ["Slab - square edge"],
+    "interiors": "WF442 Chique Velvet Melamine", "drawers": "Baltic Birch",
+}
+SHORT_SPEC = {"wood": "MAPLE", "finish": "CLEAR", "doorDetail": [], "interiors": None, "drawers": None}
+
+
+@pytest.mark.parametrize("spec, expected", [
+    (FULL_SPEC, (132, 48)),
+    (SHORT_SPEC, (132, 24)),
+    ({**FULL_SPEC, "doorDetail": ["SLAB", "REEDED", "SHAKER"]}, (132, 50.628)),
+    ({**FULL_SPEC, "wood": "ECHO WOOD - RIFT WHITE OAK - WIRE BRUSHED"}, (162, 48)),
+], ids=["full", "short", "tall", "wide"])
+def test_spec_box_sizes_for_visible_sections_and_value_width_sl4_1(spec, expected):
+    """Hand-checked shop box sizes in model inches at plot scale 24 (SL4.1)."""
+    assert spec_box_size(PayloadSheet(**SHEET, spec=spec).spec, 24) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("spec", [FULL_SPEC, SHORT_SPEC], ids=["full", "short"])
+def test_spec_box_draws_shop_outline_fill_ins_and_visible_sections_sl4_1(spec):
+    """Match the rounded outline, wrapped values and shop baselines (SL4.1)."""
     sheet = PayloadSheet(**SHEET, spec=spec)
     doc = make_sheet_doc([], sheet, 24, room_name="Kitchen")
     width, height = spec_box_size(sheet.spec, 24)
-    assert height == 54
-    labels = list(doc.modelspace().query('TEXT[layer=="SPEC" & style=="FF_TITLE"]'))
-    values = list(doc.modelspace().query('TEXT[layer=="SPEC" & style=="FF_TEXT"]'))
-    assert [e.dxf.text for e in labels] == ["Wood", "Finish", "Door/Drawer Detail", "Interiors", "Drawers"]
-    assert [e.dxf.text for e in values] == [
-        "MAPLE - WIRE BRUSHED", "TBD", "A: 110 - OGEE EDGE", "B: SLAB - SQUARE EDGE",
-        "PREFINISHED MAPLE PLY", "BALTIC BIRCH",
-    ]
-    assert [e.dxf.color for e in values] == [256, 1, 256, 256, 256, 256]
-    layer = doc.layers.get("SPEC")
-    assert (layer.dxf.color, layer.dxf.linetype, layer.dxf.lineweight) == (7, "CONTINUOUS", 18)
+    left, top = -420, 266.25
+    right, bottom = left + width, top - height
     borders = list(doc.modelspace().query('LWPOLYLINE[layer=="SPEC"]'))
     assert len(borders) == 1 and borders[0].closed
-    label_width = max(fonts.make_font(TITLE_FONT, .1875).text_width(e.dxf.text) for e in labels) + .25
-    value_width = min(9, max(3, max(
-        fonts.make_font(TEXT_FONT, .1875).text_width(e.dxf.text) for e in values
-    ) + .25))
-    assert width == pytest.approx((label_width + value_width) * 24)
-    left = -420
-    for point, expected in zip(borders[0].get_points("xy"), [
-        (left, 255), (left + width, 255), (left + width, 201), (left, 201),
+    points = borders[0].get_points("xyb")
+    assert len(points) == 8
+    assert sum(bulge != 0 for _, _, bulge in points) == 4
+    for point, expected in zip(points, [
+        (left + 3, top, 2 ** .5 - 1), (left, top - 3, 0),
+        (left, bottom + 3, 2 ** .5 - 1), (left + 3, bottom, 0),
+        (right - 3, bottom, 2 ** .5 - 1), (right, bottom + 3, 0),
+        (right, top - 3, 2 ** .5 - 1), (right - 3, top, 0),
     ]):
         assert point == pytest.approx(expected)
     lines = list(doc.modelspace().query('LINE[layer=="SPEC"]'))
-    assert len(lines) == 5
-    assert [e.dxf.start.y for e in lines[1:]] == [246, 237, 219, 210]
-    for index, entity in enumerate(values):
+    labels = list(doc.modelspace().query('TEXT[layer=="SPEC" & style=="FF_TITLE"]'))
+    values = list(doc.modelspace().query('TEXT[layer=="SPEC" & style=="FF_TEXT"]'))
+    if spec == FULL_SPEC:
+        assert len(lines) == 3
+        divider = lines.pop(0)
+        assert tuple(divider.dxf.start) == pytest.approx((left + 4.25 * 24, top - 3, 0))
+        assert tuple(divider.dxf.end) == pytest.approx((left + 4.25 * 24, bottom + 3, 0))
+        assert divider.dxf.lineweight == 9
+        fill_end = left + 4.25 * 24 - 3
+        assert [e.dxf.text for e in labels] == [
+            "Wood:", "Finish:", "Door/Drawer Detail:", "Interiors:", "Drawers:",
+        ]
+        assert [e.dxf.text for e in values] == [
+            "MAPLE", "TBD", "SLAB - SQUARE EDGE", "WF442 CHIQUE", "VELVET", "MELAMINE", "BALTIC", "BIRCH",
+        ]
+        assert [e.dxf.color for e in values] == [256, 1, 256, 256, 256, 256, 256, 256]
+        placements = [
+            (.875, .370, 9 / 64, False), (.875, .745, 9 / 64, False),
+            (2.25, 1.3185, 3 / 32, True),
+            (4.33, .5875, 7 / 64, False), (4.33, .7955, 7 / 64, False),
+            (4.33, 1.0035, 7 / 64, False),
+            (4.875, 1.61, 9 / 64, True), (4.875, 1.82, 9 / 64, True),
+        ]
+        label_placements = [(.125, .388), (.125, .746), (.125, 1.113), (4.875, .388), (4.875, 1.388)]
+    else:
+        assert len(lines) == 2
+        fill_end = right - 3
+        assert [e.dxf.text for e in labels] == ["Wood:", "Finish:"]
+        assert [e.dxf.text for e in values] == ["MAPLE", "CLEAR"]
+        placements = [(.875, .370, 9 / 64, False), (.875, .745, 9 / 64, False)]
+        label_placements = [(.125, .388), (.125, .746)]
+    for line, down in zip(lines, [.376, .751]):
+        assert tuple(line.dxf.start) == pytest.approx((left + .855 * 24, top - down * 24, 0))
+        assert tuple(line.dxf.end) == pytest.approx((fill_end, top - down * 24, 0))
+    for entity, (x, down, height, centered) in zip(values, placements):
         align, anchor, _ = entity.get_placement()
-        assert align == TextEntityAlignment.LEFT
-        assert tuple(anchor) == pytest.approx((left + (label_width + .125) * 24, 248.25 - index * 9, 0))
-        assert entity.dxf.height == 4.5
+        assert align == (TextEntityAlignment.CENTER if centered else TextEntityAlignment.LEFT)
+        assert tuple(anchor) == pytest.approx((left + x * 24, top - down * 24, 0))
+        assert entity.dxf.height == height * 24
+    for index, (entity, (x, down)) in enumerate(zip(labels, label_placements)):
+        align, anchor, _ = entity.get_placement()
+        assert align == (TextEntityAlignment.CENTER if index >= 3 else TextEntityAlignment.LEFT)
+        assert tuple(anchor) == pytest.approx((left + x * 24, top - down * 24, 0))
+        assert entity.dxf.height == .1875 * 24
     title = next(e for e in doc.modelspace().query('TEXT[layer=="TITLE"]') if e.dxf.text == "Kitchen")
     align, anchor, _ = title.get_placement()
     assert align == TextEntityAlignment.CENTER
-    assert tuple(anchor) == pytest.approx((left + width / 2, 267, 0))
+    assert tuple(anchor) == pytest.approx((left + width / 2, 270, 0))
+    assert title.dxf.height == .25 * 24
 
 
-def test_spec_payload_requires_all_fields_and_limits_values_and_door_lines_sl4():
-    """Validate required specification keys and field limits (SL4)."""
+def test_spec_payload_requires_all_fields_and_limits_values_and_door_lines_sl4_1():
+    """Validate required specification keys, nullable sections and field limits (SL4.1)."""
     spec = {"wood": "", "finish": "", "doorDetail": [], "interiors": "", "drawers": ""}
     assert PayloadSheet(**SHEET, spec=spec).spec.model_dump() == spec
+    nullable = {**spec, "interiors": None, "drawers": None}
+    assert PayloadSheet(**SHEET, spec=nullable).spec.model_dump() == nullable
     invalid = [
         *[{key: value for key, value in spec.items() if key != missing} for missing in spec],
+        *[{**spec, key: None} for key in ("wood", "finish", "doorDetail")],
         {**spec, "doorDetail": ["A"] * 11},
         {**spec, "doorDetail": ["A" * 121]},
         *[{**spec, key: "X" * 81} for key in ("wood", "finish", "interiors", "drawers")],

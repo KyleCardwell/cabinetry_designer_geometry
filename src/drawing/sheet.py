@@ -1,7 +1,8 @@
-"""Room blocks and specification boxes on a centred Arch D sheet (SL1, SL3, SL4)."""
+"""Room blocks and specification boxes on a centred Arch D sheet (SL1, SL3, SL4.1)."""
 
 import logging
 from dataclasses import dataclass
+from math import pi, tan
 from typing import Literal
 
 from ezdxf import xref
@@ -20,18 +21,20 @@ from .models import PayloadSheet, PayloadSheetSpec
 logger = logging.getLogger(__name__)
 
 # Room-block distances in paper inches.
-ROOM_TITLE_HEIGHT = 0.375
+ROOM_TITLE_HEIGHT = 0.25
 ROOM_TITLE_BAND = 0.875
 VIEW_TITLE_HEIGHT = 0.25
 VIEW_TITLE_DROP = 0.5
 VIEW_GAP = 0.5
 ROW_GAP = 0.75
 BLOCK_BOTTOM = 0.25
-SPEC_ROW = 0.375
+SPEC_WIDTH = 5.5
+SPEC_WIDE_WIDTH = 6.75
 SPEC_TEXT = 0.1875
-SPEC_PAD = 0.125
-SPEC_VALUE_MIN = 3.0
-SPEC_VALUE_MAX = 9.0
+SPEC_VALUE_HEIGHT = 9 / 64
+SPEC_RADIUS = 0.125
+SPEC_COLUMN_WIDTH = 1.25
+SPEC_TOP = 0.40625
 SPEC_GAP = 0.5
 
 
@@ -77,7 +80,7 @@ def layout_room_block(
 
     inserts, titles = {}, []
     rightmost = block_left
-    row_top = block_top - ROOM_TITLE_BAND * plot_scale
+    row_top = block_top - (SPEC_TOP if spec_size is not None else ROOM_TITLE_BAND) * plot_scale
     if spec_size is not None:
         row_top -= spec_size[1] + SPEC_GAP * plot_scale
     baseline = row_top
@@ -110,7 +113,7 @@ def layout_room_block(
         inserts = {name: (x + shift, y) for name, (x, y) in inserts.items()}
         titles = [(title, (x + shift, y)) for title, (x, y) in titles]
         spec_origin = (block_left + (block_width - spec_size[0]) / 2,
-                       block_top - ROOM_TITLE_BAND * plot_scale)
+                       block_top - SPEC_TOP * plot_scale)
         title_anchor = (spec_origin[0] + spec_size[0] / 2, title_anchor[1])
         title_align = TextEntityAlignment.CENTER
         width = block_width
@@ -119,66 +122,91 @@ def layout_room_block(
                        spec_origin, title_anchor, title_align)
 
 
-def _spec_fields(spec: PayloadSheetSpec) -> list[tuple[str, list[str]]]:
-    return [
-        (label, [value.strip().upper() or "TBD" for value in values])
-        for label, values in (
-            ("Wood", [spec.wood]), ("Finish", [spec.finish]),
-            ("Door/Drawer Detail", spec.doorDetail or [""]),
-            ("Interiors", [spec.interiors]), ("Drawers", [spec.drawers]),
-        )
-    ]
+def _spec_value(value: str) -> str:
+    return value.strip().upper() or "TBD"
 
 
-def _spec_column_widths(fields: list[tuple[str, list[str]]]) -> tuple[float, float]:
-    label_font = fonts.make_font(TITLE_FONT, SPEC_TEXT)
-    value_font = fonts.make_font(TEXT_FONT, SPEC_TEXT)
-    label_width = max(label_font.text_width(label) for label, _ in fields) + 2 * SPEC_PAD
-    value_width = max(value_font.text_width(value) for _, values in fields for value in values)
-    return label_width, min(SPEC_VALUE_MAX, max(SPEC_VALUE_MIN, value_width + 2 * SPEC_PAD))
+def _wrap_spec_value(value: str, height: float) -> list[str]:
+    font = fonts.make_font(TEXT_FONT, height)
+    lines = []
+    for word in _spec_value(value).split():
+        if lines and font.text_width(f"{lines[-1]} {word}") <= 1.125:
+            lines[-1] += f" {word}"
+        else:
+            lines.append(word)
+    return lines
 
 
 def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, float]:
     """Measure the specification box in model inches without creating drawing entities."""
-    fields = _spec_fields(spec)
-    return (sum(_spec_column_widths(fields)) * plot_scale,
-            sum(len(values) for _, values in fields) * SPEC_ROW * plot_scale)
+    right_column = spec.interiors is not None or spec.drawers is not None
+    slot = SPEC_WIDTH - (SPEC_COLUMN_WIDTH if right_column else 0) - 0.125 - 0.855
+    font = fonts.make_font(TEXT_FONT, SPEC_VALUE_HEIGHT)
+    width = SPEC_WIDE_WIDTH if any(
+        font.text_width(_spec_value(value)) > slot for value in (spec.wood, spec.finish)
+    ) else SPEC_WIDTH
+    height = 1.0 if not spec.doorDetail and not right_column else max(
+        2.0, 1.3185 + (len(spec.doorDetail) - 1) * 0.208 + 0.375,
+    )
+    return width * plot_scale, height * plot_scale
 
 
 def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
                    top_left: tuple[float, float], plot_scale: float) -> None:
-    fields = _spec_fields(spec)
-    label_width, value_width = _spec_column_widths(fields)
     width, height = spec_box_size(spec, plot_scale)
     left, top = top_left
     right, bottom = left + width, top - height
-    divider = left + label_width * plot_scale
+    right_column = spec.interiors is not None or spec.drawers is not None
+    divider = right - SPEC_COLUMN_WIDTH * plot_scale if right_column else right
+    left_width = (divider - left) / plot_scale
     msp = doc.modelspace()
-    msp.add_lwpolyline([(left, top), (right, top), (right, bottom), (left, bottom)],
-                       close=True, dxfattribs={"layer": "SPEC"})
-    msp.add_line((divider, top), (divider, bottom), dxfattribs={"layer": "SPEC"})
-    line_top = top
-    for field_index, (label, values) in enumerate(fields):
-        if field_index:
-            msp.add_line((left, line_top), (right, line_top), dxfattribs={"layer": "SPEC"})
-        for index, value in enumerate(values):
-            line_bottom = line_top - SPEC_ROW * plot_scale
-            baseline = line_bottom + (SPEC_ROW - SPEC_TEXT) / 2 * plot_scale
-            if index == 0:
-                msp.add_text(label, dxfattribs={
-                    "layer": "SPEC", "style": TITLE_STYLE, "height": SPEC_TEXT * plot_scale,
-                }).set_placement((left + SPEC_PAD * plot_scale, baseline),
-                                 align=TextEntityAlignment.LEFT)
-            measured = fonts.make_font(TEXT_FONT, SPEC_TEXT).text_width(value)
-            slot = value_width - 2 * SPEC_PAD
-            width_factor = max(0.5, slot / measured) if measured > slot else 1.0
-            msp.add_text(value, dxfattribs={
-                "layer": "SPEC", "style": TEXT_STYLE, "height": SPEC_TEXT * plot_scale,
-                "width": width_factor,
-                "color": 1 if value == "TBD" else 256,
-            }).set_placement((divider + SPEC_PAD * plot_scale, baseline),
-                             align=TextEntityAlignment.LEFT)
-            line_top = line_bottom
+    radius, bulge = SPEC_RADIUS * plot_scale, tan(pi / 8)
+    msp.add_lwpolyline([
+        (left + radius, top, bulge), (left, top - radius, 0),
+        (left, bottom + radius, bulge), (left + radius, bottom, 0),
+        (right - radius, bottom, bulge), (right, bottom + radius, 0),
+        (right, top - radius, bulge), (right - radius, top, 0),
+    ], format="xyb", close=True, dxfattribs={"layer": "SPEC"})
+    if right_column:
+        msp.add_line((divider, top - radius), (divider, bottom + radius),
+                     dxfattribs={"layer": "SPEC", "lineweight": 9})
+
+    def text(value, x, down, text_height, *, label=False, center=False, slot=None):
+        value = value if label else _spec_value(value)
+        measured = fonts.make_font(TEXT_FONT, text_height).text_width(value) if slot is not None else 0
+        width_factor = max(0.5, slot / measured) if slot is not None and measured > slot else 1.0
+        msp.add_text(value, dxfattribs={
+            "layer": "SPEC", "style": TITLE_STYLE if label else TEXT_STYLE,
+            "height": text_height * plot_scale, "width": width_factor,
+            "color": 1 if value == "TBD" else 256,
+        }).set_placement((left + x * plot_scale, top - down * plot_scale),
+                         align=TextEntityAlignment.CENTER if center else TextEntityAlignment.LEFT)
+
+    for label, value, label_down, value_down, line_down in (
+        ("Wood:", spec.wood, 0.388, 0.370, 0.376),
+        ("Finish:", spec.finish, 0.746, 0.745, 0.751),
+    ):
+        text(label, 0.125, label_down, SPEC_TEXT, label=True)
+        text(value, 0.875, value_down, SPEC_VALUE_HEIGHT, slot=left_width - 0.125 - 0.855)
+        msp.add_line((left + 0.855 * plot_scale, top - line_down * plot_scale),
+                     (divider - 0.125 * plot_scale, top - line_down * plot_scale),
+                     dxfattribs={"layer": "SPEC"})
+    if spec.doorDetail:
+        text("Door/Drawer Detail:", 0.125, 1.113, SPEC_TEXT, label=True)
+        for index, value in enumerate(spec.doorDetail):
+            text(value, 2.25, 1.3185 + index * 0.208, 3 / 32,
+                 center=True, slot=left_width - 0.125 - 0.25)
+    cx = left_width + SPEC_COLUMN_WIDTH / 2
+    if spec.interiors is not None:
+        text("Interiors:", cx, 0.388, SPEC_TEXT, label=True, center=True)
+        lines = _wrap_spec_value(spec.interiors, 7 / 64)
+        spacing = min(0.208, 0.5 / (len(lines) - 1)) if len(lines) > 1 else 0.208
+        for index, value in enumerate(lines):
+            text(value, left_width + 0.08, 0.5875 + index * spacing, 7 / 64)
+    if spec.drawers is not None:
+        text("Drawers:", cx, 1.388, SPEC_TEXT, label=True, center=True)
+        for index, value in enumerate(_wrap_spec_value(spec.drawers, SPEC_VALUE_HEIGHT)):
+            text(value, cx, 1.61 + index * 0.21, SPEC_VALUE_HEIGHT, center=True)
 
 
 # Paper inches, copied from the shop's 24 x 36 template; arcs run counter-clockwise.
