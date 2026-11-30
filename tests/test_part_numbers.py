@@ -18,14 +18,20 @@ from src.drawing.models import PayloadElevation, PayloadPartNumber
 
 PAYLOAD = json.loads((Path(__file__).parent / "fixtures" / "g1_payload.json").read_text())
 BADGE = {"key": "a", "text": "1", "x": 15, "z": 19.25, "width": 6, "height": 4.5, "leader": None}
+NOTE_PART = {"id": "cabinet", "kind": "cabinet", "x": 0, "z": 0, "width": 30,
+             "height": 34.5, "back": 0, "front": 24, "coversBoxEdges": False}
+NOTE = {"partId": "cabinet", "text": "MAPLE BOX", "x": 15, "z": 4.5, "maxWidth": 30}
 
 
-def _dxf(badges=None, scale=24):
+def _dxf(badges=None, scale=24, notes=None):
     payload = copy.deepcopy(PAYLOAD)
     payload["elevations"] = payload["elevations"][:1]
     payload["plotScale"] = scale
     if badges is not None:
         payload["elevations"][0]["partNumbers"] = badges
+    if notes is not None:
+        payload["elevations"][0]["parts"] = [NOTE_PART]
+        payload["elevations"][0]["notes"] = notes
     archive = zipfile.ZipFile(io.BytesIO(base64.b64decode(draw(payload)["zip_base64"])))
     return ezdxf.read(io.StringIO(archive.read("elevation-A.dxf").decode("utf-8")))
 
@@ -110,6 +116,8 @@ def test_omitted_badges_leave_empty_part_numbers_layer():
     assert (layer.dxf.color, layer.dxf.linetype, layer.dxf.lineweight) == (1, "CONTINUOUS", 18)
     assert _entities(doc) == []
     assert PayloadElevation.model_validate(PAYLOAD["elevations"][0]).partNumbers == []
+    assert "NOTES" not in doc.layers
+    assert PayloadElevation.model_validate(PAYLOAD["elevations"][0]).notes == []
 
 
 def test_frame_includes_badge_below_fixture():
@@ -141,3 +149,32 @@ def test_badge_payload_rejects_unknown_keys_empty_text_and_nonpositive_sizes():
     for changes in invalid:
         with pytest.raises(ValidationError):
             PayloadPartNumber.model_validate({**BADGE, **changes})
+
+
+@pytest.mark.parametrize(("max_width", "width_factor"), [(30, 1), (2, 0.5)])
+def test_elevation_notes_fit_supplied_width_on_notes_layer_sl4(max_width, width_factor):
+    doc = _dxf([BADGE], notes=[{**NOTE, "maxWidth": max_width}])
+    entities = list(doc.modelspace().query('*[layer=="NOTES"]'))
+    assert len(entities) == 1
+    text = entities[0]
+    assert text.dxftype() == "TEXT"
+    assert text.dxf.text == "MAPLE BOX"
+    assert text.dxf.height == 2.25
+    assert text.dxf.style == "FF_TEXT"
+    assert text.get_align_enum() == TextEntityAlignment.MIDDLE_CENTER
+    assert tuple(text.dxf.align_point) == (NOTE["x"], NOTE["z"], 0)
+    assert text.dxf.width == width_factor
+    assert text.dxf.color == 256
+    layer = doc.layers.get("NOTES")
+    assert (layer.dxf.color, layer.dxf.linetype, layer.dxf.lineweight) == (7, "CONTINUOUS", 18)
+    modelspace = list(doc.modelspace())
+    assert modelspace.index(text) > max(modelspace.index(entity) for entity in _entities(doc))
+
+
+def test_elevation_notes_reject_unknown_parts_and_invalid_payloads_sl4():
+    elevation = {**PAYLOAD["elevations"][0], "parts": [NOTE_PART]}
+    with pytest.raises(ValidationError, match="Notes name unknown part ids: missing"):
+        PayloadElevation.model_validate({**elevation, "notes": [{**NOTE, "partId": "missing"}]})
+    for changes in ({"text": ""}, {"text": "x" * 81}, {"maxWidth": 0}, {"extra": True}):
+        with pytest.raises(ValidationError):
+            PayloadElevation.model_validate({**elevation, "notes": [{**NOTE, **changes}]})

@@ -63,6 +63,18 @@ class PayloadPartNumber(BaseModel):
     leader: PayloadLine | None = None
 
 
+class PayloadNote(BaseModel):
+    """A part's elevation note, centred at x/z and fitted to maxWidth in wall inches (SL4)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    partId: str = Field(min_length=1)
+    text: str = Field(min_length=1, max_length=80)
+    x: float
+    z: float
+    maxWidth: float = Field(gt=0)
+
+
 class PayloadStrip(BaseModel):
     """A horizontal slice of a band that hides and is hidden at its own depth (SPEC-D7)."""
 
@@ -398,6 +410,8 @@ class PayloadElevation(BaseModel):
     shapes: list[PayloadShape] = []
     # Pre-positioned badges in drawing inches (SPEC-50.13), always exported.
     partNumbers: list[PayloadPartNumber] = []
+    # Pre-positioned notes (SL4), each naming a part in this elevation.
+    notes: list[PayloadNote] = []
 
     @model_validator(mode="after")
     def check_face_bounds(self):
@@ -427,6 +441,9 @@ class PayloadElevation(BaseModel):
         unknown_ids = sorted({shape.partId for shape in self.shapes} - part_ids)
         if unknown_ids:
             raise ValueError(f"Shapes name unknown part ids: {', '.join(unknown_ids)}")
+        unknown_ids = sorted({note.partId for note in self.notes} - part_ids)
+        if unknown_ids:
+            raise ValueError(f"Notes name unknown part ids: {', '.join(unknown_ids)}")
         return self
 
 

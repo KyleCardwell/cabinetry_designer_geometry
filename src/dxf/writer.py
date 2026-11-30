@@ -58,6 +58,7 @@ LAYER_DEFS = {
 # Optional layers stay separate so documents without shapes keep their bytes.
 ACCESSORY_LAYER_DEFS = {"ACCESSORIES": (7, "CONTINUOUS", 13)}
 LEG_LAYER_DEFS = {"LEGS": (7, "CONTINUOUS", 18)}
+NOTE_LAYER_DEFS = {"NOTES": (7, "CONTINUOUS", 18)}
 SHEET_LAYER_DEFS = {
     "BORDER": (7, "CONTINUOUS", 35), "TITLE": (7, "CONTINUOUS", 18),
     "LOGO": (7, "CONTINUOUS", 18), "SPEC": (7, "CONTINUOUS", 18),
@@ -79,7 +80,7 @@ DRAWING_PADDING = 0.5
 
 
 def create_dxf_document(*, include_accessories: bool = False, include_legs: bool = False,
-                        include_sheet: bool = False) -> Drawing:
+                        include_sheet: bool = False, include_notes: bool = False) -> Drawing:
     """Create a new DXF document with standard layers and linetypes."""
     doc = ezdxf.new("R2010")
     doc.units = units.IN
@@ -108,7 +109,8 @@ def create_dxf_document(*, include_accessories: bool = False, include_legs: bool
     # Create layers
     layer_defs = (LAYER_DEFS | (ACCESSORY_LAYER_DEFS if include_accessories else {})
                   | (LEG_LAYER_DEFS if include_legs else {})
-                  | (SHEET_LAYER_DEFS if include_sheet else {}))
+                  | (SHEET_LAYER_DEFS if include_sheet else {})
+                  | (NOTE_LAYER_DEFS if include_notes else {}))
     for layer_name, (color, linetype, lineweight) in layer_defs.items():
         doc.layers.add(layer_name, color=color, linetype=linetype, lineweight=lineweight)
     doc.layers.get("FRAME").dxf.plot = 1

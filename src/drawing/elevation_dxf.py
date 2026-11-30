@@ -2,10 +2,11 @@
 
 from ezdxf.document import Drawing
 from ezdxf.enums import TextEntityAlignment
+from ezdxf.fonts import fonts
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from src.dxf.writer import DIMSTYLE_PAPER, TEXT_STYLE, add_dimstyle, create_dxf_document, doc_to_bytes, frame_drawing, write_arcs_to_layer, write_lines_to_layer
+from src.dxf.writer import DIMSTYLE_PAPER, TEXT_FONT, TEXT_STYLE, add_dimstyle, create_dxf_document, doc_to_bytes, frame_drawing, write_arcs_to_layer, write_lines_to_layer
 from src.projection.hlr import EPSILON, HlrShape, hidden_line_removal, rect_polygon, visible_regions
 
 from .arcs import flatten_outline, rejoin_arcs
@@ -195,6 +196,7 @@ def make_elevation_doc(
     doc = create_dxf_document(
         include_accessories=any(record.kind == "accessory" for record in elevation.shapes),
         include_legs=any(record.kind == "leg" for record in elevation.shapes),
+        include_notes=bool(elevation.notes),
     )
     add_dimstyle(doc, plot_scale)
     # Dashes 1/4" and gaps 1/8" on paper at any plot scale (SPEC-43.1): DASHED is 1/2" + 1/4" at LTSCALE 1.
@@ -419,6 +421,17 @@ def make_elevation_doc(
             )
 
     add_part_numbers(modelspace, elevation.partNumbers)
+    if elevation.notes:
+        h = DIMSTYLE_PAPER["dimtxt"] * plot_scale
+        font = fonts.make_font(TEXT_FONT, h)
+        for note in elevation.notes:
+            measured = font.text_width(note.text)
+            width_factor = max(0.5, min(1, note.maxWidth / measured)) if measured > 0 else 1
+            modelspace.add_text(
+                note.text,
+                height=h,
+                dxfattribs={"layer": "NOTES", "style": TEXT_STYLE, "width": width_factor},
+            ).set_placement((note.x, note.z), align=TextEntityAlignment.MIDDLE_CENTER)
     frame_drawing(doc, plot_scale)
     doc.update_extents()
     return doc
