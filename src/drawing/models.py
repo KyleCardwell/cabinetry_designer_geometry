@@ -519,10 +519,46 @@ class PayloadPlan(BaseModel):
     marks: list[PayloadPlanMark] = []
 
 
+class PayloadDoorSketchDim(BaseModel):
+    """A labelled vertical span in the door section's original inches (SL4.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    side: Literal["left", "right"]
+    bottom: float
+    top: float
+    text: str = Field(max_length=16)
+
+    @model_validator(mode="after")
+    def check_span(self):
+        if self.top <= self.bottom:
+            raise ValueError("Door sketch dimension top must be above bottom")
+        return self
+
+
+class PayloadDoorSketch(BaseModel):
+    """Closed wood, cut and applied profiles in door-section inches (SL4.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: list[PayloadShapeLoop] = Field(min_length=1, max_length=8)
+    cuts: list[PayloadShapeLoop] = Field(max_length=16)
+    applied: list[PayloadShapeLoop] = Field(max_length=16)
+    openX: float
+    dims: list[PayloadDoorSketchDim] = Field(max_length=2)
+
+    @model_validator(mode="after")
+    def check_closed_loops(self):
+        if any(not loop.closed for loop in (*self.body, *self.cuts, *self.applied)):
+            raise ValueError("Door sketch loops must be closed")
+        return self
+
+
 class PayloadSheetSpec(BaseModel):
     """Room specs; null interiors/drawers and empty doorDetail omit those sections.
 
-    Blank strings print as TBD on the sheet (SL4.1).
+    Blank strings print as TBD on the sheet (SL4.1). Optional doorSketches align
+    with doorDetail; null entries retain the text-only row (SL4.2).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -532,6 +568,13 @@ class PayloadSheetSpec(BaseModel):
     interiors: str | None = Field(max_length=80)
     drawers: str | None = Field(max_length=80)
     doorDetail: list[Annotated[str, Field(max_length=120)]] = Field(max_length=10)
+    doorSketches: list[PayloadDoorSketch | None] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def check_door_sketch_count(self):
+        if self.doorSketches and len(self.doorSketches) != len(self.doorDetail):
+            raise ValueError("doorSketches must be empty or match doorDetail length")
+        return self
 
 
 class PayloadSheet(BaseModel):

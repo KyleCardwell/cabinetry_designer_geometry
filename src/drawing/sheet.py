@@ -9,13 +9,17 @@ from ezdxf import xref
 from ezdxf.document import Drawing
 from ezdxf.enums import TextEntityAlignment
 from ezdxf.fonts import fonts
+from shapely.geometry import Polygon, box
+from shapely.ops import linemerge, unary_union
 
 from src.dxf.writer import (
-    TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, frame_drawing,
+    DIMSTYLE, TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, add_dimstyle,
+    create_dxf_document, frame_drawing,
 )
 
+from .arcs import flatten_outline
 from .logo import add_logo
-from .models import PayloadSheet, PayloadSheetSpec
+from .models import PayloadDoorSketch, PayloadSheet, PayloadSheetSpec
 
 
 logger = logging.getLogger(__name__)
@@ -137,10 +141,102 @@ def _wrap_spec_value(value: str, height: float) -> list[str]:
     return lines
 
 
+def _sketch_bodies(sketch: PayloadDoorSketch) -> list:
+    """Clip each flattened wood loop at the open edge, before cutting profiles."""
+    bodies = []
+    for loop in sketch.body:
+        polygon = Polygon(flatten_outline(loop.points)[0])
+        min_x, min_y, _, max_y = polygon.bounds
+        clip = box(min(min_x, sketch.openX) - 1, min_y - 1, sketch.openX, max_y + 1)
+        bodies.append(polygon.intersection(clip))
+    return bodies
+
+
+def _door_detail_rows(spec: PayloadSheetSpec):
+    """Share paper baselines and uncut sketch bounds between measuring and drawing."""
+    cursor = 1.3185
+    for index, label in enumerate(spec.doorDetail):
+        sketch = spec.doorSketches[index] if spec.doorSketches else None
+        bounds = None
+        if sketch is not None:
+            geometry = unary_union([
+                *_sketch_bodies(sketch),
+                *(Polygon(flatten_outline(loop.points)[0]) for loop in sketch.applied),
+            ])
+            bounds = geometry.bounds if not geometry.is_empty else (sketch.openX, 0, sketch.openX, 0)
+        yield label, cursor, sketch, bounds
+        cursor += (0.125 + (bounds[3] - bounds[1]) * 0.5 + 5 / 16
+                   if sketch is not None else 0.208)
+
+
+def _sketch_paper_width(sketch: PayloadDoorSketch, bounds) -> float:
+    font = fonts.make_font(TEXT_FONT, 3 / 32)
+    return (bounds[2] - bounds[0]) * 0.5 + sum(
+        max((font.text_width(dim.text) + 0.25 for dim in sketch.dims if dim.side == side), default=0)
+        for side in ("left", "right")
+    )
+
+
+def _draw_door_sketch(doc: Drawing, sketch: PayloadDoorSketch, bounds,
+                      center: float, sketch_top: float, plot_scale: float) -> None:
+    """Draw section wood with an open edge, applied arcs and true-inch dimensions."""
+    k = 0.5 * plot_scale
+    origin_x = center - (bounds[0] + bounds[2]) * k / 2
+    origin_y = sketch_top - bounds[3] * k
+
+    def point(x, y):
+        return origin_x + x * k, origin_y + y * k
+
+    msp = doc.modelspace()
+    cuts = unary_union([Polygon(flatten_outline(loop.points)[0]) for loop in sketch.cuts])
+    for body in _sketch_bodies(sketch):
+        wood = body.difference(cuts)
+        if wood.is_empty:
+            continue
+        boundary = wood.boundary
+        segments = []
+        for ring in getattr(boundary, "geoms", (boundary,)):
+            coords = list(ring.coords)
+            segments.extend(
+                (start, end) for start, end in zip(coords, coords[1:])
+                if not (abs(start[0] - sketch.openX) <= 1e-6
+                        and abs(end[0] - sketch.openX) <= 1e-6)
+            )
+        if segments:
+            merged = linemerge(segments)
+            for line in getattr(merged, "geoms", (merged,)):
+                coords = list(line.coords)
+                msp.add_lwpolyline([point(x, y) for x, y in (coords[:-1] if line.is_ring else coords)],
+                                   close=line.is_ring, dxfattribs={"layer": "SPEC"})
+    for loop in sketch.applied:
+        msp.add_lwpolyline([
+            (*point(*p[:2]), p[2] if len(p) == 3 else 0) for p in loop.points
+        ], format="xyb", close=True, dxfattribs={"layer": "SPEC"})
+    font = fonts.make_font(TEXT_FONT, 3 / 32)
+    for dim in sketch.dims:
+        left_side = dim.side == "left"
+        extension_x = bounds[0] if left_side else sketch.openX
+        x, y_bottom = point(extension_x, dim.bottom)
+        _, y_top = point(extension_x, dim.top)
+        direction = -1 if left_side else 1
+        dim_x = x + direction * 3 / 16 * plot_scale
+        override = msp.add_linear_dim(
+            base=(dim_x, y_bottom), p1=(x, y_bottom), p2=(x, y_top), angle=90,
+            dimstyle=DIMSTYLE, text=dim.text,
+            override={"dimlfac": 1 / k, "dimtih": 1, "dimtoh": 1},
+            dxfattribs={"layer": "SPEC"},
+        )
+        text_x = dim_x + direction * (1 / 16 + font.text_width(dim.text) / 2) * plot_scale
+        override.set_location((text_x, (y_bottom + y_top) / 2), leader=False, relative=False)
+        override.render()
+        override.dimension.dxf.text = "<>"
+
+
 def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, float]:
     """Measure the specification box in model inches without creating drawing entities."""
     right_column = spec.interiors is not None or spec.drawers is not None
-    slot = SPEC_WIDTH - (SPEC_COLUMN_WIDTH if right_column else 0) - 0.125 - 0.855
+    left_width = SPEC_WIDTH - (SPEC_COLUMN_WIDTH if right_column else 0)
+    slot = left_width - 0.125 - 0.855
     font = fonts.make_font(TEXT_FONT, SPEC_VALUE_HEIGHT)
     width = SPEC_WIDE_WIDTH if any(
         font.text_width(_spec_value(value)) > slot for value in (spec.wood, spec.finish)
@@ -148,6 +244,17 @@ def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, flo
     height = 1.0 if not spec.doorDetail and not right_column else max(
         2.0, 1.3185 + (len(spec.doorDetail) - 1) * 0.208 + 0.375,
     )
+    has_sketch = False
+    last_bottom = 1.3185
+    for _, cursor, sketch, bounds in _door_detail_rows(spec):
+        last_bottom = cursor
+        if sketch is not None:
+            has_sketch = True
+            last_bottom += 0.125 + (bounds[3] - bounds[1]) * 0.5
+            if _sketch_paper_width(sketch, bounds) > left_width - 0.25:
+                width = SPEC_WIDE_WIDTH
+    if has_sketch:
+        height = max(2.0, last_bottom + 0.25)
     return width * plot_scale, height * plot_scale
 
 
@@ -193,16 +300,20 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
                      dxfattribs={"layer": "SPEC"})
     if spec.doorDetail:
         text("Door/Drawer Detail:", 0.125, 1.113, SPEC_TEXT, label=True)
-        for index, value in enumerate(spec.doorDetail):
-            text(value, 2.25, 1.3185 + index * 0.208, 3 / 32,
+        center = 2.25 + (width / plot_scale - SPEC_WIDTH) / 2
+        for value, cursor, sketch, bounds in _door_detail_rows(spec):
+            text(value, center, cursor, 3 / 32,
                  center=True, slot=left_width - 0.125 - 0.25)
+            if sketch is not None:
+                _draw_door_sketch(doc, sketch, bounds, left + center * plot_scale,
+                                  top - (cursor + 0.125) * plot_scale, plot_scale)
     cx = left_width + SPEC_COLUMN_WIDTH / 2
     if spec.interiors is not None:
         text("Interiors:", cx, 0.388, SPEC_TEXT, label=True, center=True)
         lines = _wrap_spec_value(spec.interiors, 7 / 64)
         spacing = min(0.208, 0.5 / (len(lines) - 1)) if len(lines) > 1 else 0.208
         for index, value in enumerate(lines):
-            text(value, left_width + 0.08, 0.5875 + index * spacing, 7 / 64)
+            text(value, cx, 0.5875 + index * spacing, 7 / 64, center=True)
     if spec.drawers is not None:
         text("Drawers:", cx, 1.388, SPEC_TEXT, label=True, center=True)
         for index, value in enumerate(_wrap_spec_value(spec.drawers, SPEC_VALUE_HEIGHT)):
@@ -320,6 +431,7 @@ def make_sheet_doc(
 ) -> Drawing:
     """Import title-free views and draw their room block at the drawable area's top left."""
     doc = create_dxf_document(include_sheet=True)
+    add_dimstyle(doc, plot_scale)
     _draw_template(doc, sheet, plot_scale)
     if sheet.logoSvg is not None:
         add_logo(doc, sheet.logoSvg, plot_scale)
