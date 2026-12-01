@@ -614,6 +614,43 @@ class PayloadSheet(BaseModel):
     )
 
 
+class PayloadSheetSetTitle(BaseModel):
+    """Shared Arch D title-block values and the sheet set's filename job name (SL5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    jobName: str = Field(max_length=80)
+    jobTitle: str = Field(max_length=80)
+    jobAddress: str = Field(max_length=120)
+    date: str = Field(max_length=20)
+    revisions: list[Annotated[str, Field(max_length=80)]] = Field(max_length=50)
+    logoSvg: str | None = Field(default=None, max_length=500_000)
+
+
+class PayloadSheetRoom(BaseModel):
+    """One ordered room's views and optional specification box in a sheet set (SL5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    room: PayloadRoom
+    plan: PayloadPlan | None = None
+    elevations: list[PayloadElevation]
+    spec: PayloadSheetSpec | None = None
+
+
+class SheetSetPayload(BaseModel):
+    """A phase of 1–40 rooms packed in order onto numbered Arch D pages (SL5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    payloadVersion: Literal[1]
+    units: Literal["in"]
+    plotScale: float | None = Field(default=None, gt=0)
+    paperSize: Literal["archD"] | None = None
+    sheet: PayloadSheetSetTitle
+    rooms: list[PayloadSheetRoom] = Field(min_length=1, max_length=40)
+
+
 class DrawingPayload(BaseModel):
     """Drawing request; paperSize selects PDF paper, defaulting to letter when omitted."""
 

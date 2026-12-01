@@ -2,16 +2,50 @@
 
 import base64
 import io
+import json
+import re
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from ezdxf.document import Drawing
 
 from src.dxf.writer import DRAWING_PADDING, doc_to_bytes
 
 from .dimensions import DEFAULT_PLOT_SCALE
 from .elevation_dxf import make_elevation_doc
-from .models import DrawingPayload
+from .models import (
+    DrawingPayload, PayloadElevation, PayloadPlan, PayloadRoom, PayloadSheet, SheetSetPayload,
+)
 from .pdf import render_pdf
 from .plan_dxf import make_plan_doc
-from .sheet import BlockItem, make_sheet_doc
+from .sheet import (
+    DRAWABLE_WIDTH, BlockItem, RoomBlock, block_dividers, layout_room_block,
+    make_sheet_doc, make_sheet_page, pack_blocks, spec_box_size,
+)
+
+
+def room_sheet_views(
+    room: PayloadRoom, plan: PayloadPlan | None, elevations: list[PayloadElevation],
+    plot_scale: float, *, prefix: str = "",
+) -> list[tuple[BlockItem, Drawing]]:
+    """Build title-free room views and measure their extents without frame padding."""
+    sheet_views = []
+    if plan is not None:
+        sheet_views.append((f"{prefix}VIEW_PLAN", "plan", "Plan",
+                            make_plan_doc(plan, room, plot_scale, titles=False)))
+    for elevation in elevations:
+        sheet_views.append((
+            f"{prefix}VIEW_{elevation.letter}", "elevation", elevation.title,
+            make_elevation_doc(elevation, room, plot_scale, titles=False),
+        ))
+    padding = DRAWING_PADDING * plot_scale
+    views = []
+    for name, kind, title, view in sheet_views:
+        low, high = view.header["$EXTMIN"], view.header["$EXTMAX"]
+        item = BlockItem(name, kind, title,
+                         (low[0] + padding, low[1] + padding),
+                         (high[0] - padding, high[1] - padding))
+        views.append((item, view))
+    return views
 
 
 def draw(payload: dict) -> dict:
@@ -28,23 +62,7 @@ def draw(payload: dict) -> dict:
         files.append((f"elevation-{elevation.letter}.dxf", doc_to_bytes(doc)))
         docs.append(doc)
     if model.sheet is not None:
-        sheet_views = []
-        if model.plan is not None:
-            sheet_views.append(("VIEW_PLAN", "plan", "Plan",
-                                make_plan_doc(model.plan, model.room, plot_scale, titles=False)))
-        for elevation in model.elevations:
-            sheet_views.append((
-                f"VIEW_{elevation.letter}", "elevation", elevation.title,
-                make_elevation_doc(elevation, model.room, plot_scale, titles=False),
-            ))
-        padding = DRAWING_PADDING * plot_scale
-        views = []
-        for name, kind, title, view in sheet_views:
-            low, high = view.header["$EXTMIN"], view.header["$EXTMAX"]
-            item = BlockItem(name, kind, title,
-                             (low[0] + padding, low[1] + padding),
-                             (high[0] - padding, high[1] - padding))
-            views.append((item, view))
+        views = room_sheet_views(model.room, model.plan, model.elevations, plot_scale)
         sheet_doc = make_sheet_doc(views, model.sheet, plot_scale, room_name=model.room.name)
         files.append(("sheet-1.dxf", doc_to_bytes(sheet_doc)))
         files.append(("drawings.pdf", render_pdf([sheet_doc], "archD", plot_scale, sheet=True)))
@@ -52,6 +70,59 @@ def draw(payload: dict) -> dict:
         files.append(("drawings.pdf", render_pdf(
             docs, model.paperSize or "letter", plot_scale, revision=model.room.revision,
         )))
+    return _drawing_bundle(model, files)
+
+
+def sheet_file_stem(job_name: str, page: int, room_names: list[str]) -> str:
+    """Make a page filename from the job and full ordered room names (SL5)."""
+    def part(text: str, fallback: str) -> str:
+        clean = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f]', '', text)
+        return re.sub(r'\s+', ' ', clean).strip() or fallback
+
+    names = '-'.join(part(name, 'Room') for name in room_names)
+    return f"{part(job_name, 'Sheets')}_{page}_{names}"
+
+
+def draw_sheets(payload: dict) -> dict:
+    """Pack an ordered phase of room blocks and bundle one DXF/PDF pair per page."""
+    model = SheetSetPayload.model_validate(payload)
+    plot_scale = model.plotScale or DEFAULT_PLOT_SCALE
+    blocks, sizes = [], []
+    for index, room in enumerate(model.rooms, start=1):
+        views = room_sheet_views(room.room, room.plan, room.elevations, plot_scale,
+                                 prefix=f"R{index}_")
+        block = RoomBlock(views, room.room.name, room.spec)
+        spec_size = spec_box_size(room.spec, plot_scale) if room.spec is not None else None
+        layout = layout_room_block([item for item, _ in views], (0, 0),
+                                   DRAWABLE_WIDTH * plot_scale, plot_scale, spec_size=spec_size)
+        blocks.append(block)
+        sizes.append((layout.width / plot_scale, layout.height / plot_scale))
+    placements, packed_flags = pack_blocks(sizes)
+    dividers = block_dividers(sizes, placements)
+    page_rooms = {}
+    for index, (page, left, top) in enumerate(placements):
+        page_rooms.setdefault(page, []).append((index, (left, top)))
+
+    files, pages = [], []
+    for page, entries in page_rooms.items():
+        rooms = [model.rooms[index].room for index, _ in entries]
+        stem = sheet_file_stem(model.sheet.jobName, page, [room.name for room in rooms])
+        title = PayloadSheet(**model.sheet.model_dump(exclude={"jobName"}), page=str(page))
+        doc = make_sheet_page([(blocks[index], top_left) for index, top_left in entries],
+                              title, plot_scale, dividers=dividers[page])
+        files.append((f"{stem}.dxf", doc_to_bytes(doc)))
+        files.append((f"{stem}.pdf", render_pdf([doc], "archD", plot_scale, sheet=True)))
+        pages.append({"page": page, "roomIds": [room.id for room in rooms], "file": stem})
+    flags = [{"roomId": model.rooms[index].room.id, "page": page, "kind": kind}
+             for index, page, kind in packed_flags]
+    files.append(("sheets.json", json.dumps({"pages": pages, "flags": flags}, indent=2)))
+    result = _drawing_bundle(model, files)
+    result.update(pages=pages, flags=flags)
+    return result
+
+
+def _drawing_bundle(model: DrawingPayload | SheetSetPayload, files: list[tuple[str, bytes | str]]) -> dict:
+    """Write the validated payload first and retain deterministic zip entry order."""
     buffer = io.BytesIO()
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
         for name, content in [("payload.json", model.model_dump_json(indent=2, exclude_defaults=True)), *files]:

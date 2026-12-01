@@ -24,6 +24,16 @@ from .models import PayloadDoorSketch, PayloadSheet, PayloadSheetSpec
 
 logger = logging.getLogger(__name__)
 
+# Drawable area and packing distances in paper inches.
+DRAWABLE_LEFT = -17.5
+DRAWABLE_TOP = 11.5
+DRAWABLE_WIDTH = 33.0625
+DRAWABLE_HEIGHT = 23
+DRAWABLE_RIGHT = DRAWABLE_LEFT + DRAWABLE_WIDTH
+DRAWABLE_BOTTOM = DRAWABLE_TOP - DRAWABLE_HEIGHT
+BLOCK_GAP = 1
+PACK_TOLERANCE = 1e-6
+
 # Room-block distances in paper inches.
 ROOM_TITLE_HEIGHT = 0.25
 ROOM_TITLE_BAND = 0.875
@@ -54,6 +64,15 @@ class BlockItem:
 
 
 @dataclass(frozen=True)
+class RoomBlock:
+    """Title-free views, title and optional specs for one room on a sheet-set page."""
+
+    views: list[tuple[BlockItem, Drawing]]
+    room_name: str
+    spec: PayloadSheetSpec | None
+
+
+@dataclass(frozen=True)
 class BlockLayout:
     """View inserts, titles, optional spec origin and block size in model inches."""
 
@@ -64,6 +83,55 @@ class BlockLayout:
     spec_origin: tuple[float, float] | None
     title_anchor: tuple[float, float]
     title_align: TextEntityAlignment
+
+
+def pack_blocks(
+    sizes: list[tuple[float, float]],
+) -> tuple[list[tuple[int, float, float]], list[tuple[int, int, str]]]:
+    """Shelf-pack paper-inch sizes in payload order, isolating oversized blocks."""
+    placements, flags = [], []
+    page, top, x, shelf_h, page_used = 1, DRAWABLE_TOP, DRAWABLE_LEFT, 0, False
+    for index, (width, height) in enumerate(sizes):
+        if width > DRAWABLE_WIDTH + PACK_TOLERANCE or height > DRAWABLE_HEIGHT + PACK_TOLERANCE:
+            if page_used:
+                page += 1
+            placements.append((page, DRAWABLE_LEFT, DRAWABLE_TOP))
+            flags.append((index, page, "tooBig"))
+            page += 1
+            top, x, shelf_h, page_used = DRAWABLE_TOP, DRAWABLE_LEFT, 0, False
+            continue
+        if x > DRAWABLE_LEFT and x + width > DRAWABLE_RIGHT + PACK_TOLERANCE:
+            top -= shelf_h + BLOCK_GAP
+            x, shelf_h = DRAWABLE_LEFT, 0
+        if top - height < DRAWABLE_BOTTOM - PACK_TOLERANCE:
+            page += 1
+            top, x, shelf_h = DRAWABLE_TOP, DRAWABLE_LEFT, 0
+        placements.append((page, x, top))
+        x += width + BLOCK_GAP
+        shelf_h = max(shelf_h, height)
+        page_used = True
+    return placements, flags
+
+
+def block_dividers(
+    sizes: list[tuple[float, float]], placements: list[tuple[int, float, float]],
+) -> dict[int, list[tuple[tuple[float, float], tuple[float, float]]]]:
+    """Return paper-inch lines between neighbours and shelves on each packed page."""
+    shelves = {}
+    lines = {page: [] for page, _, _ in placements}
+    for (width, height), (page, left, top) in zip(sizes, placements):
+        shelves.setdefault((page, top), []).append((left, width, height))
+    previous_bottom = {}
+    for (page, top), blocks in shelves.items():
+        bottom = top - max(height for _, _, height in blocks)
+        if page in previous_bottom:
+            y = previous_bottom[page] - BLOCK_GAP / 2
+            lines[page].append(((DRAWABLE_LEFT, y), (DRAWABLE_RIGHT, y)))
+        for left, width, _ in blocks[:-1]:
+            x = left + width + BLOCK_GAP / 2
+            lines[page].append(((x, top), (x, bottom)))
+        previous_bottom[page] = bottom
+    return lines
 
 
 def layout_room_block(
@@ -510,22 +578,26 @@ def _room_block_title(doc, text, anchor, height, plot_scale, *, align):
     msp.add_line((left, y), (left + width, y), dxfattribs={"layer": "TITLE"})
 
 
-def make_sheet_doc(
-    views: list[tuple[BlockItem, Drawing]], sheet: PayloadSheet, plot_scale: float,
-    *, room_name: str = "",
-) -> Drawing:
-    """Import title-free views and draw their room block at the drawable area's top left."""
+def new_sheet_doc(sheet: PayloadSheet, plot_scale: float) -> Drawing:
+    """Create the shared sheet template, title block and optional logo."""
     doc = create_dxf_document(include_sheet=True)
     add_dimstyle(doc, plot_scale)
     _draw_template(doc, sheet, plot_scale)
     if sheet.logoSvg is not None:
         add_logo(doc, sheet.logoSvg, plot_scale)
-    top_left = (-17.5 * plot_scale, 11.5 * plot_scale)
-    max_width = 33.0625 * plot_scale
-    spec_size = spec_box_size(sheet.spec, plot_scale) if sheet.spec is not None else None
+    return doc
+
+
+def draw_room_block(
+    doc: Drawing, views: list[tuple[BlockItem, Drawing]], spec: PayloadSheetSpec | None,
+    plot_scale: float, *, room_name: str, top_left: tuple[float, float],
+) -> None:
+    """Draw one full-size room block at its top left in model inches."""
+    max_width = DRAWABLE_WIDTH * plot_scale
+    spec_size = spec_box_size(spec, plot_scale) if spec is not None else None
     layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale,
                                spec_size=spec_size)
-    if layout.width > max_width or layout.height > 23 * plot_scale:
+    if layout.width > max_width or layout.height > DRAWABLE_HEIGHT * plot_scale:
         logger.warning("Sheet room block %s exceeds the drawable area; keeping it full size", room_name)
     for item, view in views:
         block = doc.blocks.new(item.name)
@@ -537,11 +609,40 @@ def make_sheet_doc(
         doc, room_name, layout.title_anchor,
         ROOM_TITLE_HEIGHT, plot_scale, align=layout.title_align,
     )
-    if sheet.spec is not None:
-        _draw_spec_box(doc, sheet.spec, layout.spec_origin, plot_scale)
+    if spec is not None:
+        _draw_spec_box(doc, spec, layout.spec_origin, plot_scale)
     for title, anchor in layout.titles:
         _room_block_title(doc, title, anchor, VIEW_TITLE_HEIGHT, plot_scale,
                           align=TextEntityAlignment.CENTER)
+
+
+def make_sheet_doc(
+    views: list[tuple[BlockItem, Drawing]], sheet: PayloadSheet, plot_scale: float,
+    *, room_name: str = "",
+) -> Drawing:
+    """Import title-free views and draw their room block at the drawable area's top left."""
+    doc = new_sheet_doc(sheet, plot_scale)
+    draw_room_block(doc, views, sheet.spec, plot_scale, room_name=room_name,
+                    top_left=(DRAWABLE_LEFT * plot_scale, DRAWABLE_TOP * plot_scale))
+    frame_drawing(doc, plot_scale, padding=0)
+    doc.update_extents()
+    return doc
+
+
+def make_sheet_page(
+    blocks: list[tuple[RoomBlock, tuple[float, float]]], sheet: PayloadSheet, plot_scale: float,
+    *, dividers: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> Drawing:
+    """Build a numbered sheet-set page from blocks and dividers in paper inches."""
+    doc = new_sheet_doc(sheet, plot_scale)
+    for block, top_left in blocks:
+        draw_room_block(doc, block.views, block.spec, plot_scale, room_name=block.room_name,
+                        top_left=tuple(value * plot_scale for value in top_left))
+    for start, end in dividers:
+        doc.modelspace().add_line(
+            tuple(value * plot_scale for value in start),
+            tuple(value * plot_scale for value in end), dxfattribs={"layer": "DIVIDER"},
+        )
     frame_drawing(doc, plot_scale, padding=0)
     doc.update_extents()
     return doc

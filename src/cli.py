@@ -3,6 +3,7 @@ CLI entry point for the geometry engine.
 
 Usage:
     python -m src draw < drawing-payload.json
+    python -m src draw_sheets < sheet-set-payload.json
 
 Reads JSON from stdin, outputs JSON to stdout:
     draw: { "payloadVersion": 1, "files": [...], "zip_base64": "..." }
@@ -14,20 +15,21 @@ import json
 
 from pydantic import ValidationError
 
-from .drawing.bundle import draw
+from .drawing.bundle import draw, draw_sheets
 
 
 def main():
     if len(sys.argv) < 2:
-        print(json.dumps({"error": "Usage: python -m src draw"}), file=sys.stderr)
+        print(json.dumps({"error": "Usage: python -m src draw|draw_sheets"}), file=sys.stderr)
         sys.exit(1)
 
     command = sys.argv[1]
 
-    if command == "draw":
+    if command in ("draw", "draw_sheets"):
         try:
             input_data = json.load(sys.stdin)
-            json.dump(draw(input_data), sys.stdout)
+            handler = draw if command == "draw" else draw_sheets
+            json.dump(handler(input_data), sys.stdout)
         except ValidationError as e:
             print(json.dumps({
                 "error": "Invalid drawing payload",

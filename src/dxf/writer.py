@@ -62,6 +62,7 @@ NOTE_LAYER_DEFS = {"NOTES": (7, "CONTINUOUS", 18)}
 SHEET_LAYER_DEFS = {
     "BORDER": (7, "CONTINUOUS", 35), "TITLE": (7, "CONTINUOUS", 18),
     "LOGO": (7, "CONTINUOUS", 18), "SPEC": (7, "CONTINUOUS", 18),
+    "DIVIDER": (7, "CONTINUOUS", 25),
 }
 
 # Every label and dimension uses one text style (SPEC-43.1). The DXF names the font; the viewer supplies it.
