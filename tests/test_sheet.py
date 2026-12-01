@@ -380,14 +380,24 @@ def _slab_sketch():
     }
 
 
+def _top_chain_sketch():
+    sketch = _five_piece_sketch()
+    sketch["dims"] += [
+        {"side": "top", "start": 0, "end": 2.625, "text": '2 5/8"'},
+        {"side": "top", "start": 2.625, "end": 3, "text": '3/8"'},
+    ]
+    return sketch
+
+
 @pytest.mark.parametrize("sketches, expected", [
-    ([_five_piece_sketch()], (132, 54.462)),
-    ([_five_piece_sketch(), _slab_sketch()], (132, 76.212)),
-    ([None, _five_piece_sketch()], (132, 59.394)),
-    ([_five_piece_sketch(5.5)], (162, 54.462)),
+    ([_five_piece_sketch()], (132, 52.587)),
+    ([_top_chain_sketch()], (132, 56.337)),
+    ([_top_chain_sketch(), _slab_sketch()], (132, 71.337)),
+    ([None, _five_piece_sketch()], (132, 60.837)),
+    ([_slab_sketch()], (132, 48)),
     ([], (132, 48)),
 ])
-def test_spec_box_sizes_door_sections_and_mixed_text_rows_sl4_3(sketches, expected):
+def test_spec_box_sizes_follow_detail_content_and_minimum_height_sl4_5(sketches, expected):
     spec = {**FULL_SPEC, "doorDetail": ["STYLE"] * (len(sketches) or 1), "doorSketches": sketches}
     assert spec_box_size(PayloadSheet(**SHEET, spec=spec).spec, 24) == pytest.approx(expected)
 
@@ -399,11 +409,11 @@ def _section_segments(doc):
         yield from zip(points, points[1:] + (points[:1] if entity.closed else []))
 
 
-def test_door_section_profile_labels_and_centred_dimension_lines_sl4_3():
+def test_door_section_profile_labels_and_centred_dimension_lines_sl4_5():
     spec = {**FULL_SPEC, "doorDetail": ["B: 110 - SQUARE EDGE"], "doorSketches": [_five_piece_sketch()]}
     doc = make_sheet_doc([], PayloadSheet(**SHEET, spec=spec), 24)
     box_left, box_top = -420, 266.25
-    left, top = box_left + 16.5, box_top - 1.64425 * 24
+    left, top = box_left + 16.5, box_top - 1.45675 * 24
     segments = list(_section_segments(doc))
     assert not any(abs(a[0] - (left + 72)) < 1e-6 and abs(b[0] - (left + 72)) < 1e-6
                    for a, b in segments)
@@ -447,6 +457,11 @@ def test_door_section_profile_labels_and_centred_dimension_lines_sl4_3():
         assert tuple(label.get_placement()[1])[:2] == pytest.approx((x, top + .75))
         assert label.dxf.style == TEXT_STYLE
         assert label.dxf.height == 3
+    assert (box_top - 1.113 * 24) - (top + .75 + 3) == pytest.approx(3 / 16 * 24)
+    bottom_text, = doc.blocks[dims[2].dxf.geometry].query("MTEXT")
+    assert bottom_text.dxf.insert.y - 3 / 64 * 24 - (box_top - 52.587) == pytest.approx(3 / 16 * 24)
+    doc = make_sheet_doc([], PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorSketches": [_slab_sketch()]}), 24)
+    assert max(p[1] for segment in _section_segments(doc) for p in segment) == pytest.approx(box_top - 1.369 * 24)
     # Applied profiles keep true bulges and contribute to the placement bounds.
     applied = {"closed": True, "points": [[0, 0, 1], [1, 0, 1]]}
     sketch = {**_slab_sketch(), "applied": [applied]}
@@ -454,15 +469,56 @@ def test_door_section_profile_labels_and_centred_dimension_lines_sl4_3():
     outline = list(doc.modelspace().query('LWPOLYLINE[layer=="SPEC"]'))[-1]
     assert outline.closed
     assert [p[2] for p in outline.get_points("xyb")] == [1, 1]
-    assert outline.get_points("xy")[0] == pytest.approx((left, top - 6))
+    assert outline.get_points("xy")[0] == pytest.approx((left, box_top - (1.113 + 3 / 16 + .25) * 24))
 
 
-def test_door_section_boundary_follows_profile_cut_sl4_3():
+def test_top_dimension_chains_place_short_text_and_raise_labels_and_lanes_sl4_5():
+    sketch = _top_chain_sketch()
+    doc = make_sheet_doc([], PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorSketches": [sketch]}), 24)
+    left = -403.5
+    top = max(p[1] for segment in _section_segments(doc) for p in segment)
+    dims = list(doc.modelspace().query('DIMENSION[layer=="SPEC"]'))[-2:]
+    font = fonts.make_font(TEXT_FONT, 3 / 32 * 24)
+    for dim, text, x in [
+        (dims[0], '2 5/8"', left + 2.625 / 2 * 12),
+        (dims[1], '3/8"', left + 3 * 12 + 1 / 16 * 24 + font.text_width('3/8"') / 2),
+    ]:
+        rendered, = doc.blocks[dim.dxf.geometry].query("MTEXT")
+        assert rendered.text == text
+        assert tuple(rendered.dxf.insert)[:2] == pytest.approx((x, top + 3 / 32 * 24))
+        assert tuple(rendered.dxf.text_direction) == pytest.approx((1, 0, 0))
+        assert dim.dxf.text == "<>"
+        assert dim.override().get("dimlfac") == pytest.approx(1 / 12)
+        assert dim.override().get("dimtih") == dim.override().get("dimtoh") == 1
+        assert dim.dxf.defpoint.y == pytest.approx(top + 3 / 32 * 24)
+    assert dims[1].override().get("dimtmove") == 2
+    # Touching dimensions render just one architectural tick at their common end.
+    ticks = [tick for dim in dims for tick in doc.blocks[dim.dxf.geometry].query("INSERT")]
+    assert len(ticks) == 3
+    labels = {e.dxf.text: e for e in doc.modelspace().query('TEXT[layer=="SPEC"]')}
+    for name in ("E1", "STEP BEVEL"):
+        assert labels[name].get_placement()[1].y == pytest.approx(top + 3 / 16 * 24)
+
+    # A leading fitting piece puts both following short pieces to the right.
+    sketch["dims"][-2:] = [
+        {"side": "top", "start": 0, "end": 2.5, "text": '2 1/2"'},
+        {"side": "top", "start": 2.5, "end": 2.75, "text": '1/4"'},
+        {"side": "top", "start": 2.75, "end": 3, "text": '1/4"'},
+    ]
+    doc = make_sheet_doc([], PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorSketches": [sketch]}), 24)
+    dims = list(doc.modelspace().query('DIMENSION[layer=="SPEC"]'))[-2:]
+    texts = [list(doc.blocks[dim.dxf.geometry].query("MTEXT"))[0] for dim in dims]
+    assert texts[1].dxf.insert.y - texts[0].dxf.insert.y == pytest.approx(5 / 32 * 24)
+    labels = {e.dxf.text: e for e in doc.modelspace().query('TEXT[layer=="SPEC"]')}
+    assert labels["STEP BEVEL"].get_placement()[1].y >= texts[1].dxf.insert.y + (3 / 64 + 1 / 32) * 24
+
+
+def test_door_section_boundary_follows_profile_cut_sl4_5():
     slab = {**_slab_sketch(), "cuts": [_rectangle(0, -.25, .25, 0)]}
     spec = {**FULL_SPEC, "doorDetail": ["FIVE PIECE", "SLAB"],
             "doorSketches": [_five_piece_sketch(), slab]}
     doc = make_sheet_doc([], PayloadSheet(**SHEET, spec=spec), 24)
-    left, top = -403.5, 266.25 - 2.58175 * 24
+    left, top = -403.5, 266.25 - 2.253625 * 24
     segments = list(_section_segments(doc))
     for a, b in [((left, top - 3), (left + 3, top - 3)),
                  ((left + 3, top - 3), (left + 3, top))]:
@@ -472,7 +528,7 @@ def test_door_section_boundary_follows_profile_cut_sl4_3():
     assert not any(p == pytest.approx((left, top)) for segment in segments for p in segment)
 
 
-def test_door_sketch_payload_requires_matching_rows_closed_loops_and_valid_spans_sl4_3():
+def test_door_sketch_payload_requires_matching_rows_closed_loops_and_valid_spans_sl4_5():
     sketch = _five_piece_sketch()
     invalid = [
         {**FULL_SPEC, "doorDetail": ["A", "B"], "doorSketches": [sketch]},
@@ -485,7 +541,7 @@ def test_door_sketch_payload_requires_matching_rows_closed_loops_and_valid_spans
         *[{**sketch, key: [{"closed": False, "points": [[0, 0], [1, 0]]}]}
           for key in ("body", "cuts", "applied")],
         *[{**sketch, key: [_rectangle(0, 0, 1, 1)] * 17} for key in ("cuts", "applied")],
-        {**sketch, "dims": sketch["dims"] + sketch["dims"][:1]},
+        {**sketch, "dims": sketch["dims"][:1] * 17},
         *[{**sketch, "dims": [{**sketch["dims"][0], **change}]} for change in (
             {"end": -.8125}, {"end": -1}, {"side": "above"}, {"text": "X" * 17},
             {"extra": 1}, {"bottom": -.8125, "top": 0},
@@ -499,7 +555,7 @@ def test_door_sketch_payload_requires_matching_rows_closed_loops_and_valid_spans
     for value in invalid:
         with pytest.raises(ValidationError):
             PayloadSheet(**SHEET, spec=value)
-    for dims, labels in [([], []), (sketch["dims"], [
+    for dims, labels in [([], []), (_top_chain_sketch()["dims"][:1] * 16, []), (sketch["dims"], [
         {"text": "X" * 40, "x0": 1, "x1": 1, "top": 0},
     ] * 8)]:
         PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorSketches": [{

@@ -520,11 +520,11 @@ class PayloadPlan(BaseModel):
 
 
 class PayloadDoorSketchDim(BaseModel):
-    """A labelled y span on either side, or x span below, in section inches (SL4.3)."""
+    """A labelled y span at left/right, or x span at top/bottom, in section inches (SL4.5)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    side: Literal["left", "right", "bottom"]
+    side: Literal["left", "right", "bottom", "top"]
     start: float
     end: float
     text: str = Field(max_length=16)
@@ -562,7 +562,7 @@ class PayloadDoorSketch(BaseModel):
     cuts: list[PayloadShapeLoop] = Field(max_length=16)
     applied: list[PayloadShapeLoop] = Field(max_length=16)
     openX: float
-    dims: list[PayloadDoorSketchDim] = Field(max_length=3)
+    dims: list[PayloadDoorSketchDim] = Field(max_length=16)
     labels: list[PayloadDoorSketchLabel] = Field(max_length=8)
 
     @model_validator(mode="after")
