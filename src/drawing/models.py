@@ -520,19 +520,36 @@ class PayloadPlan(BaseModel):
 
 
 class PayloadDoorSketchDim(BaseModel):
-    """A labelled vertical span in the door section's original inches (SL4.2)."""
+    """A labelled y span on either side, or x span below, in section inches (SL4.3)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    side: Literal["left", "right"]
-    bottom: float
-    top: float
+    side: Literal["left", "right", "bottom"]
+    start: float
+    end: float
     text: str = Field(max_length=16)
 
     @model_validator(mode="after")
     def check_span(self):
-        if self.top <= self.bottom:
-            raise ValueError("Door sketch dimension top must be above bottom")
+        if self.end <= self.start:
+            raise ValueError("Door sketch dimension end must be greater than start")
+        return self
+
+
+class PayloadDoorSketchLabel(BaseModel):
+    """A profile name and its placed x bounds and top in section inches (SL4.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(max_length=40)
+    x0: float
+    x1: float
+    top: float
+
+    @model_validator(mode="after")
+    def check_span(self):
+        if self.x1 < self.x0:
+            raise ValueError("Door sketch label x1 must be at or after x0")
         return self
 
 
@@ -545,7 +562,8 @@ class PayloadDoorSketch(BaseModel):
     cuts: list[PayloadShapeLoop] = Field(max_length=16)
     applied: list[PayloadShapeLoop] = Field(max_length=16)
     openX: float
-    dims: list[PayloadDoorSketchDim] = Field(max_length=2)
+    dims: list[PayloadDoorSketchDim] = Field(max_length=3)
+    labels: list[PayloadDoorSketchLabel] = Field(max_length=8)
 
     @model_validator(mode="after")
     def check_closed_loops(self):

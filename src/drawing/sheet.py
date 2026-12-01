@@ -154,7 +154,11 @@ def _sketch_bodies(sketch: PayloadDoorSketch) -> list:
 
 def _door_detail_rows(spec: PayloadSheetSpec):
     """Share paper baselines and uncut sketch bounds between measuring and drawing."""
-    cursor = 1.3185
+    if not spec.doorSketches:
+        for index, label in enumerate(spec.doorDetail):
+            yield label, 1.3185 + index * 0.208, None, None
+        return
+    cursor = 1.113
     for index, label in enumerate(spec.doorDetail):
         sketch = spec.doorSketches[index] if spec.doorSketches else None
         bounds = None
@@ -164,24 +168,28 @@ def _door_detail_rows(spec: PayloadSheetSpec):
                 *(Polygon(flatten_outline(loop.points)[0]) for loop in sketch.applied),
             ])
             bounds = geometry.bounds if not geometry.is_empty else (sketch.openX, 0, sketch.openX, 0)
+            cursor += 17 / 32
+        else:
+            cursor += 0.2055
         yield label, cursor, sketch, bounds
-        cursor += (0.125 + (bounds[3] - bounds[1]) * 0.5 + 5 / 16
-                   if sketch is not None else 0.208)
+        if sketch is not None:
+            cursor += (bounds[3] - bounds[1]) * 0.5
 
 
 def _sketch_paper_width(sketch: PayloadDoorSketch, bounds) -> float:
+    """Rightmost sketch/dimension x measured from the specification box's left."""
     font = fonts.make_font(TEXT_FONT, 3 / 32)
-    return (bounds[2] - bounds[0]) * 0.5 + sum(
-        max((font.text_width(dim.text) + 0.25 for dim in sketch.dims if dim.side == side), default=0)
-        for side in ("left", "right")
+    return 11 / 16 + (sketch.openX - bounds[0]) * 0.5 + max(
+        (3 / 16 + font.text_width(dim.text) / 2 for dim in sketch.dims if dim.side == "right"),
+        default=0,
     )
 
 
 def _draw_door_sketch(doc: Drawing, sketch: PayloadDoorSketch, bounds,
-                      center: float, sketch_top: float, plot_scale: float) -> None:
+                      left: float, sketch_top: float, plot_scale: float) -> None:
     """Draw section wood with an open edge, applied arcs and true-inch dimensions."""
     k = 0.5 * plot_scale
-    origin_x = center - (bounds[0] + bounds[2]) * k / 2
+    origin_x = left - bounds[0] * k
     origin_y = sketch_top - bounds[3] * k
 
     def point(x, y):
@@ -212,22 +220,44 @@ def _draw_door_sketch(doc: Drawing, sketch: PayloadDoorSketch, bounds,
         msp.add_lwpolyline([
             (*point(*p[:2]), p[2] if len(p) == 3 else 0) for p in loop.points
         ], format="xyb", close=True, dxfattribs={"layer": "SPEC"})
-    font = fonts.make_font(TEXT_FONT, 3 / 32)
+    label_height = 1 / 8 * plot_scale
+    font = fonts.make_font(TEXT_FONT, label_height)
+    label_boxes = []
+    for label in sketch.labels:
+        x, y = point((label.x0 + label.x1) / 2, label.top)
+        width = font.text_width(label.text)
+        centered = x - width / 2 >= left
+        text_left = x - width / 2 if centered else left
+        y += 1 / 32 * plot_scale
+        pad = 1 / 16 * plot_scale
+        while any(text_left - pad < x1 and text_left + width + pad > x0
+                  and y < y1 and y + label_height > y0
+                  for x0, y0, x1, y1 in label_boxes):
+            y += 5 / 32 * plot_scale
+        label_boxes.append((text_left - pad, y, text_left + width + pad, y + label_height))
+        msp.add_text(label.text, dxfattribs={
+            "layer": "SPEC", "style": TEXT_STYLE, "height": label_height,
+        }).set_placement((x if centered else left, y), align=(
+            TextEntityAlignment.CENTER if centered else TextEntityAlignment.LEFT))
+
     for dim in sketch.dims:
-        left_side = dim.side == "left"
-        extension_x = bounds[0] if left_side else sketch.openX
-        x, y_bottom = point(extension_x, dim.bottom)
-        _, y_top = point(extension_x, dim.top)
-        direction = -1 if left_side else 1
-        dim_x = x + direction * 3 / 16 * plot_scale
+        if dim.side == "bottom":
+            p1, p2 = point(dim.start, bounds[1]), point(dim.end, bounds[1])
+            base = (p1[0], p1[1] - 3 / 32 * plot_scale)
+            angle = 0
+        else:
+            left_side = dim.side == "left"
+            extension_x = bounds[0] if left_side else sketch.openX
+            p1, p2 = point(extension_x, dim.start), point(extension_x, dim.end)
+            offset = -1 / 4 if left_side else 3 / 16
+            base = (p1[0] + offset * plot_scale, p1[1])
+            angle = 90
         override = msp.add_linear_dim(
-            base=(dim_x, y_bottom), p1=(x, y_bottom), p2=(x, y_top), angle=90,
+            base=base, p1=p1, p2=p2, angle=angle,
             dimstyle=DIMSTYLE, text=dim.text,
-            override={"dimlfac": 1 / k, "dimtih": 1, "dimtoh": 1},
+            override={"dimlfac": 1 / k, "dimtih": 1, "dimtoh": 1, "dimtix": 1},
             dxfattribs={"layer": "SPEC"},
         )
-        text_x = dim_x + direction * (1 / 16 + font.text_width(dim.text) / 2) * plot_scale
-        override.set_location((text_x, (y_bottom + y_top) / 2), leader=False, relative=False)
         override.render()
         override.dimension.dxf.text = "<>"
 
@@ -244,17 +274,17 @@ def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, flo
     height = 1.0 if not spec.doorDetail and not right_column else max(
         2.0, 1.3185 + (len(spec.doorDetail) - 1) * 0.208 + 0.375,
     )
-    has_sketch = False
-    last_bottom = 1.3185
+    last_bottom = 1.113
+    last_sketch = None
     for _, cursor, sketch, bounds in _door_detail_rows(spec):
         last_bottom = cursor
+        last_sketch = sketch
         if sketch is not None:
-            has_sketch = True
-            last_bottom += 0.125 + (bounds[3] - bounds[1]) * 0.5
-            if _sketch_paper_width(sketch, bounds) > left_width - 0.25:
+            last_bottom += (bounds[3] - bounds[1]) * 0.5
+            if _sketch_paper_width(sketch, bounds) > left_width - 0.125:
                 width = SPEC_WIDE_WIDTH
-    if has_sketch:
-        height = max(2.0, last_bottom + 0.25)
+    if spec.doorSketches:
+        height = max(2.0, last_bottom + (7 / 32 if last_sketch is not None else 3 / 8))
     return width * plot_scale, height * plot_scale
 
 
@@ -302,11 +332,12 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
         text("Door/Drawer Detail:", 0.125, 1.113, SPEC_TEXT, label=True)
         center = 2.25 + (width / plot_scale - SPEC_WIDTH) / 2
         for value, cursor, sketch, bounds in _door_detail_rows(spec):
-            text(value, center, cursor, 3 / 32,
-                 center=True, slot=left_width - 0.125 - 0.25)
             if sketch is not None:
-                _draw_door_sketch(doc, sketch, bounds, left + center * plot_scale,
-                                  top - (cursor + 0.125) * plot_scale, plot_scale)
+                _draw_door_sketch(doc, sketch, bounds, left + 11 / 16 * plot_scale,
+                                  top - cursor * plot_scale, plot_scale)
+            else:
+                text(value, center, cursor, 3 / 32,
+                     center=True, slot=left_width - 0.125 - 0.25)
     cx = left_width + SPEC_COLUMN_WIDTH / 2
     if spec.interiors is not None:
         text("Interiors:", cx, 0.388, SPEC_TEXT, label=True, center=True)
