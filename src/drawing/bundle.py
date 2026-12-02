@@ -32,19 +32,24 @@ def room_sheet_views(
     sheet_views = []
     if plan is not None:
         sheet_views.append((f"{prefix}VIEW_PLAN", "plan", "Plan",
-                            make_plan_doc(plan, room, plot_scale, titles=False)))
+                            make_plan_doc(plan, room, plot_scale, titles=False), None))
     for elevation in elevations:
+        span = elevation.planSpan
+        plan_x = (span.left[0] if span is not None
+                  and abs(span.left[1] - span.right[1]) <= 1e-6
+                  and span.right[0] > span.left[0] else None)
         sheet_views.append((
             f"{prefix}VIEW_{elevation.letter}", "elevation", elevation.title,
-            make_elevation_doc(elevation, room, plot_scale, titles=False),
+            make_elevation_doc(elevation, room, plot_scale, titles=False), plan_x,
         ))
     padding = DRAWING_PADDING * plot_scale
     views = []
-    for name, kind, title, view in sheet_views:
+    for name, kind, title, view, plan_x in sheet_views:
         low, high = view.header["$EXTMIN"], view.header["$EXTMAX"]
         low = (low[0] + padding, low[1] + padding)
         high = (high[0] - padding, high[1] - padding)
-        item = BlockItem(name, kind, title, low, high, view_cells(view, low, high, plot_scale))
+        item = BlockItem(name, kind, title, low, high,
+                         view_cells(view, low, high, plot_scale), plan_x=plan_x)
         views.append((item, view))
     return views
 

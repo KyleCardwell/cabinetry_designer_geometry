@@ -44,6 +44,7 @@ ROOM_TITLE_BAND = 0.875
 VIEW_TITLE_HEIGHT = 0.25
 VIEW_TITLE_DROP = 0.5
 VIEW_GAP = 0.5
+COLUMN_GAP = 1
 ROW_GAP = 0.75
 BLOCK_BOTTOM = 0.25
 SPEC_WIDTH = 5.5
@@ -60,15 +61,16 @@ CLEAR_CELLS = 2
 
 @dataclass(frozen=True)
 class Arrangement:
-    """Item indexes in drawing order per row, and the spec box placement."""
+    """Item rows or a projection-pair elevation index, and the spec box placement."""
 
-    rows: tuple[tuple[int, ...], ...]
-    spec: Literal["above", "tucked"] = "above"
+    rows: tuple[tuple[int, ...], ...] = ()
+    spec: Literal["above", "tucked", "side"] = "above"
+    pair: int | None = None
 
 
 @dataclass(frozen=True)
 class BlockItem:
-    """A named view's drawn extents in model inches, without frame padding."""
+    """View extents without padding, and optional elevation x = 0 in plan inches."""
 
     name: str
     kind: Literal["plan", "elevation"]
@@ -76,6 +78,7 @@ class BlockItem:
     low: tuple[float, float]
     high: tuple[float, float]
     cells: frozenset[tuple[int, int]] = frozenset()
+    plan_x: float | None = None
 
 
 @dataclass(frozen=True)
@@ -320,6 +323,74 @@ def _tucked_spec_x(
     return col * cell
 
 
+def _layout_projection_pair(
+    items: list[BlockItem], top_left: tuple[float, float], plot_scale: float,
+    spec_size: tuple[float, float] | None, arrangement: Arrangement,
+) -> BlockLayout:
+    """Place a plan over its aligned elevation, with optional specs and a second elevation."""
+    block_left, block_top = top_left
+    plan = next(item for item in items if item.kind == "plan")
+    elevation = items[arrangement.pair]
+    other = next((item for item in items if item.kind == "elevation" and item is not elevation), None)
+    side_spec = spec_size is not None and arrangement.spec == "side"
+
+    plan_x = block_left - min(plan.low[0], elevation.plan_x + elevation.low[0])
+    elevation_x = plan_x + elevation.plan_x
+    pair_right = max(plan_x + plan.high[0], elevation_x + elevation.high[0])
+    pair_top = block_top - (SPEC_TOP if spec_size is not None else ROOM_TITLE_BAND) * plot_scale
+    if spec_size is not None and not side_spec:
+        pair_top -= spec_size[1] + SPEC_GAP * plot_scale
+    floor = pair_top - (plan.high[1] - plan.low[1]) - ROW_GAP * plot_scale - elevation.high[1]
+    inserts = {
+        plan.name: (plan_x, pair_top - plan.high[1]),
+        elevation.name: (elevation_x, floor),
+    }
+    width = pair_right - block_left
+    spec_origin = None
+    if side_spec:
+        column_left = pair_right + COLUMN_GAP * plot_scale
+        other_width = other.high[0] - other.low[0] if other is not None else 0
+        column_width = max(spec_size[0], other_width)
+        spec_origin = (column_left + (column_width - spec_size[0]) / 2,
+                       block_top - SPEC_TOP * plot_scale)
+        if other is not None:
+            other_floor = min(floor, spec_origin[1] - spec_size[1]
+                              - SPEC_GAP * plot_scale - other.high[1])
+            inserts[other.name] = (column_left + (column_width - other_width) / 2 - other.low[0],
+                                   other_floor)
+        width = column_left + column_width - block_left
+    else:
+        if other is not None:
+            inserts[other.name] = (pair_right + VIEW_GAP * plot_scale - other.low[0], floor)
+            width += VIEW_GAP * plot_scale + other.high[0] - other.low[0]
+        if spec_size is not None:
+            block_width = max(width, spec_size[0])
+            shift = (block_width - width) / 2
+            inserts = {name: (x + shift, y) for name, (x, y) in inserts.items()}
+            width = block_width
+            spec_origin = (block_left + (width - spec_size[0]) / 2,
+                           block_top - SPEC_TOP * plot_scale)
+
+    titles = []
+    if other is not None:
+        baseline = min(inserts[item.name][1] + item.low[1] for item in (elevation, other))
+        baseline -= VIEW_TITLE_DROP * plot_scale
+        titles = [(item.title, (inserts[item.name][0] + (item.low[0] + item.high[0]) / 2, baseline))
+                  for item in (elevation, other)]
+    bottom = min(inserts[item.name][1] + item.low[1] for item in items)
+    if titles:
+        bottom = min(bottom, titles[0][1][1])
+    if spec_origin is not None:
+        bottom = min(bottom, spec_origin[1] - spec_size[1])
+    title_anchor = (block_left, block_top - ROOM_TITLE_HEIGHT * plot_scale)
+    title_align = TextEntityAlignment.LEFT
+    if spec_origin is not None:
+        title_anchor = (spec_origin[0] + spec_size[0] / 2, title_anchor[1])
+        title_align = TextEntityAlignment.CENTER
+    return BlockLayout(inserts, titles, width, block_top - bottom + BLOCK_BOTTOM * plot_scale,
+                       spec_origin, title_anchor, title_align)
+
+
 def layout_room_block(
     items: list[BlockItem], top_left: tuple[float, float], max_width: float, plot_scale: float,
     spec_size: tuple[float, float] | None = None, arrangement: Arrangement | None = None,
@@ -328,6 +399,8 @@ def layout_room_block(
     block_left, block_top = top_left
     if arrangement is None:
         arrangement = Arrangement(_greedy_room_rows(items, max_width, plot_scale, block_left))
+    if arrangement.pair is not None:
+        return _layout_projection_pair(items, top_left, plot_scale, spec_size, arrangement)
     item_rows = [[items[index] for index in row] for row in arrangement.rows]
     tucked = spec_size is not None and arrangement.spec == "tucked"
 
@@ -385,13 +458,24 @@ def layout_room_block(
 def room_block_options(
     items: list[BlockItem], plot_scale: float, spec_size: tuple[float, float] | None = None,
 ) -> list[tuple[Arrangement, tuple[float, float]]]:
-    """Keep greedy first, then distinct fitting plain and tucked arrangements."""
+    """Prefer fitting projection pairs, then greedy and distinct plain/tucked arrangements."""
     max_width = DRAWABLE_WIDTH * plot_scale
 
     def measure(arrangement):
         layout = layout_room_block(items, (0, 0), max_width, plot_scale,
                                    spec_size=spec_size, arrangement=arrangement)
         return arrangement, (layout.width / plot_scale, layout.height / plot_scale)
+
+    pairs = []
+    elevations = [index for index, item in enumerate(items) if item.kind == "elevation"]
+    aligned = next((index for index in elevations if items[index].plan_x is not None), None)
+    if any(item.kind == "plan" for item in items) and 1 <= len(elevations) <= 2 and aligned is not None:
+        for spec in (("above", "side") if spec_size is not None else ("above",)):
+            option = measure(Arrangement(spec=spec, pair=aligned))
+            width, height = option[1]
+            if width <= DRAWABLE_WIDTH + PACK_TOLERANCE and height <= DRAWABLE_HEIGHT + PACK_TOLERANCE:
+                pairs.append(option)
+        pairs.sort(key=lambda option: (option[1][1], option[1][0]))
 
     greedy = _greedy_room_rows(items, max_width, plot_scale)
     arrangements = [Arrangement(greedy)]
@@ -435,7 +519,7 @@ def room_block_options(
     ]
     remaining.sort(key=lambda option: (option[0].spec == "tucked", -option[1][0],
                                        option[1][1], option[0].rows))
-    return options[:1] + remaining[:OPTION_LIMIT - 1]
+    return pairs + options[:1] + remaining[:OPTION_LIMIT - 1]
 
 
 def _spec_value(value: str) -> str:

@@ -10,12 +10,38 @@ import pytest
 from pydantic import ValidationError
 from pypdf import PdfReader
 
-from src.drawing.bundle import draw_sheets, sheet_file_stem
-from src.drawing.models import SheetSetPayload
+from src.drawing.bundle import draw_sheets, room_sheet_views, sheet_file_stem
+from src.drawing.models import DrawingPayload, SheetSetPayload
 from src.drawing.sheet import (
     Arrangement, BlockItem, block_dividers, pack_blocks, pack_pages, room_block_options,
 )
 from tests.test_sheet import PAYLOAD, SHEET
+
+
+@pytest.mark.parametrize("cases", [[
+    ({"left": [-4, 2], "right": [140, 2]}, 1, -4),
+    ({"left": [140, 2], "right": [-4, 2]}, 1, None),
+    ({"left": [-4, 2], "right": [140, 3]}, 1, None),
+    (None, 1, None),
+    ({"left": [-4, 2], "right": [140, 2]}, 3, -4),
+]])
+def test_offers_projection_pairs_only_for_level_increasing_spans_in_small_rooms_sl5_7(cases):
+    """Measure eligible faces and exclude rooms with three elevations (SL5.7)."""
+    for span, count, expected in cases:
+        elevations = [{**PAYLOAD["elevations"][0], "letter": chr(65 + index),
+                       "title": f"Elevation {chr(65 + index)}", "planSpan": span}
+                      for index in range(count)]
+        model = DrawingPayload.model_validate({**PAYLOAD, "elevations": elevations})
+        items = [item for item, _ in room_sheet_views(model.room, model.plan, model.elevations, 24)]
+        assert [item.plan_x for item in items if item.kind == "elevation"] == [expected] * count
+        options = room_block_options(items, 24)
+        pairs = [option for option in options if option[0].pair is not None]
+        if expected is not None and count <= 2:
+            assert len(pairs) == 1
+            assert options[:1] == pairs
+            assert pairs[0][0] == Arrangement(pair=1)
+        else:
+            assert not pairs
 
 
 def test_offers_ordered_room_row_breaks_and_sizes_sl5_2():

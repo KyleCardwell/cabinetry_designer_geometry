@@ -407,6 +407,15 @@ class PayloadFace(BaseModel):
         return self
 
 
+class PayloadPlanSpan(BaseModel):
+    """Plan-inch, y-up points at a single elevation's x = 0 and x = length."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    left: tuple[float, float]
+    right: tuple[float, float]
+
+
 class PayloadElevation(BaseModel):
     """An elevation whose optional faces replace its single wall outline."""
 
@@ -420,6 +429,8 @@ class PayloadElevation(BaseModel):
     wallLabel: str
     length: float = Field(gt=0)
     height: float = Field(gt=0)
+    planSpan: PayloadPlanSpan | None = None
+    """Single-face endpoints in plan coordinates for projection-pair alignment (SL5.7)."""
     faces: list[PayloadFace] | None = None
     hiddenEdges: PayloadHiddenEdges | None = None
     """Side-edge spans of the wall outline left undrawn when faces is absent (SL5.3 cut-off ends)."""

@@ -18,7 +18,7 @@ from src.drawing.models import DrawingPayload, PayloadSheet
 from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
     Arrangement, BlockItem, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
-    spec_box_size, view_cells,
+    room_block_options, spec_box_size, view_cells,
 )
 from src.dxf.writer import (
     TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
@@ -28,6 +28,49 @@ from tests.test_drawing_frame import ELEVATIONS, PLAN
 
 SHEET = {"jobTitle": "", "jobAddress": "", "date": "", "page": "", "revisions": []}
 PAYLOAD = {**ELEVATIONS, "elevations": ELEVATIONS["elevations"][:1], "plan": PLAN, "sheet": SHEET}
+
+
+@pytest.mark.parametrize("cases", [[
+    ("above", False, {"Plan": (2, -8.90625), "A": (2, -18.65625)},
+     (3.25, -0.40625), (6, -0.25), [], (12, 19.90625)),
+    ("side", False, {"Plan": (2, -6.40625), "A": (2, -16.15625)},
+     (13, -0.40625), (15.75, -0.25), [], (18.5, 17.40625)),
+    ("side", True, {"Plan": (2, -6.40625), "A": (2, -16.15625), "B": (13.75, -16.15625)},
+     (13, -0.40625), (15.75, -0.25),
+     [("A", (6, -17.65625)), ("B", (15.75, -17.65625))], (18.5, 17.90625)),
+]])
+def test_lines_up_projection_pairs_with_above_or_side_specs_sl5_7(cases):
+    """Check the hand-calculated pair layouts together (SL5.7)."""
+    for spec, second, inserts, origin, anchor, titles, size in cases:
+        items = [
+            BlockItem("Plan", "plan", "Plan", (-2, -1), (10, 6)),
+            BlockItem("A", "elevation", "A", (-1.5, -1), (9.5, 8), plan_x=0),
+        ]
+        if second:
+            items.append(BlockItem("B", "elevation", "B", (0, 0), (4, 5)))
+        layout = layout_room_block(items, (0, 0), 33.0625, 1, spec_size=(5.5, 2),
+                                   arrangement=Arrangement(pair=1, spec=spec))
+        assert layout.inserts == inserts
+        assert layout.spec_origin == origin
+        assert layout.title_anchor == anchor
+        assert layout.title_align == TextEntityAlignment.CENTER
+        assert layout.titles == titles
+        assert (layout.width, layout.height) == size
+        options = room_block_options(items, 1, (5.5, 2))
+        pairs = [option for option in options if option[0].pair is not None]
+        assert len(pairs) == 2
+        assert options[:2] == sorted(pairs, key=lambda option: (option[1][1], option[1][0]))
+        assert (Arrangement(pair=1, spec=spec), size) in pairs
+
+
+def test_bundle_lines_up_plan_and_elevation_inserts_sl5_7():
+    """Carry a nonzero plan origin through validation and the final sheet DXF (SL5.7)."""
+    elevation = {**PAYLOAD["elevations"][0], "planSpan": {"left": [12.5, 48], "right": [180.5, 48]}}
+    result = draw({**PAYLOAD, "elevations": [elevation]})
+    with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
+        doc = ezdxf.read(io.StringIO(archive.read("sheet-1.dxf").decode("utf-8")))
+    inserts = {entity.dxf.name: entity.dxf.insert for entity in doc.modelspace().query("INSERT")}
+    assert inserts["VIEW_PLAN"].x + 12.5 == pytest.approx(inserts["VIEW_A"].x)
 
 
 @pytest.mark.parametrize("case", ["border", "scale", "revisions", "newest revisions"])
