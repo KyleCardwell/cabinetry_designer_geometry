@@ -17,7 +17,8 @@ from src.drawing.bundle import draw
 from src.drawing.models import DrawingPayload, PayloadSheet
 from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
-    BlockItem, layout_room_block, make_sheet_doc, sheet_scale_label, spec_box_size,
+    Arrangement, BlockItem, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
+    spec_box_size, view_cells,
 )
 from src.dxf.writer import (
     TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
@@ -180,7 +181,7 @@ def test_room_block_wraps_views_and_aligns_elevation_floors_sl3(case):
             BlockItem("A", "elevation", "A", (0, -1.5), (6, 5)),
             BlockItem("B", "elevation", "B", (0, 0), (4, 4)),
         ],
-        (3,),
+        ((0, 1, 2),),
         {"Plan": (0, -10.875), "A": (8.5, -9.375), "B": (15, -9.375)},
         [("A", (11.5, -11.375)), ("B", (17, -11.375))],
         (19, 11.625),
@@ -190,7 +191,7 @@ def test_room_block_wraps_views_and_aligns_elevation_floors_sl3(case):
             BlockItem("Plan", "plan", "Plan", (0, 0), (8, 5)),
             BlockItem("A", "elevation", "A", (0, 0), (6, 7)),
         ],
-        (2,),
+        ((0, 1),),
         {"Plan": (0, -5.875), "A": (8.5, -7.875)},
         [],
         (14.5, 8.125),
@@ -200,7 +201,7 @@ def test_sizes_rows_for_plans_and_omits_redundant_view_titles_sl5_5(
     items, rows, inserts, titles, size,
 ):
     """Place the hand-checked views and reserve space only for visible titles (SL5.5)."""
-    layout = layout_room_block(items, (0, 0), 33.0625, 1, rows=rows)
+    layout = layout_room_block(items, (0, 0), 33.0625, 1, arrangement=Arrangement(rows))
     assert layout.inserts == inserts
     assert layout.titles == titles
     assert (layout.width, layout.height) == size
@@ -603,3 +604,36 @@ def test_overlapping_profile_labels_raise_the_later_label_sl4_3():
     doc = make_sheet_doc([], PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorSketches": [sketch]}), 24)
     labels = {e.dxf.text: e for e in doc.modelspace().query('TEXT[layer=="SPEC"]')}
     assert labels["SECOND"].dxf.insert.y - labels["FIRST"].dxf.insert.y == pytest.approx(3.75)
+
+
+@pytest.mark.parametrize("c_size, b_size, rows, expected", [
+    ((5, 3), (12, 6), ((0, 1), (2,), (3, 4)), ((0, 1, 3, 4), (2,))),
+    ((20, 3), (12, 6), ((0, 1), (2,), (3, 4)), ((0, 1), (2,), (3, 4))),
+    ((5, 3), (6, 12), ((0, 1), (2,)), ((0, 1), (2,))),
+], ids=["fills", "keeps order", "too tall"])
+def test_fills_whole_tail_rows_without_growing_earlier_rows_sl5_6(c_size, b_size, rows, expected):
+    items = [
+        BlockItem("P", "plan", "Plan", (0, 0), (8, 10)),
+        BlockItem("A", "elevation", "A", (0, 0), (6, 7)),
+        BlockItem("B", "elevation", "B", (0, 0), b_size),
+        BlockItem("C", "elevation", "C", (0, 0), c_size),
+        BlockItem("D", "elevation", "D", (0, 0), (4, 3)),
+    ]
+    assert fill_tail(items, rows, 33.0625, 1) == expected
+
+
+def test_tucks_specs_into_the_clear_plan_corner_sl5_6():
+    cells = frozenset((col, row) for col in range(80) for row in range(40)
+                      if col < 48 or row >= 20)
+    view = create_dxf_document()
+    view.modelspace().add_lwpolyline([(0, 0), (12, 0), (12, 10), (0, 10)], close=True)
+    view.modelspace().add_lwpolyline([(12, 0), (20, 0), (20, 5), (12, 5)], close=True)
+    view.modelspace().add_lwpolyline([(0, 0), (20, 10)], dxfattribs={"layer": "FRAME"})
+    assert view_cells(view, (0, 0), (20, 10), 1) == cells
+    item = BlockItem("P", "plan", "Plan", (0, 0), (20, 10), cells)
+    layout = layout_room_block([item], (0, 0), 33.0625, 1, spec_size=(5.5, 2),
+                               arrangement=Arrangement(((0,),), "tucked"))
+    assert layout.spec_origin == (12.5, -0.40625)
+    assert layout.title_anchor == (15.25, -0.25)
+    assert layout.inserts == {"P": (0, -10.40625)}
+    assert (layout.width, layout.height) == (20, 10.65625)

@@ -12,7 +12,9 @@ from pypdf import PdfReader
 
 from src.drawing.bundle import draw_sheets, sheet_file_stem
 from src.drawing.models import SheetSetPayload
-from src.drawing.sheet import BlockItem, block_dividers, pack_blocks, pack_pages, room_block_options
+from src.drawing.sheet import (
+    Arrangement, BlockItem, block_dividers, pack_blocks, pack_pages, room_block_options,
+)
 from tests.test_sheet import PAYLOAD, SHEET
 
 
@@ -24,10 +26,10 @@ def test_offers_ordered_room_row_breaks_and_sizes_sl5_2():
         BlockItem("B", "elevation", "B", (0, 0), (10, 6)),
     ]
     assert room_block_options(items, 1, None) == [
-        ((3,), (25, 8.625)),
-        ((1, 2), (16.5, 14.375)),
-        ((2, 1), (14.5, 15.875)),
-        ((1, 1, 1), (10, 21.625)),
+        (Arrangement(((0, 1, 2),)), (25, 8.625)),
+        (Arrangement(((0,), (1, 2))), (16.5, 14.375)),
+        (Arrangement(((0, 1), (2,))), (14.5, 15.875)),
+        (Arrangement(((0,), (1,), (2,))), (10, 21.625)),
     ]
 
 
@@ -166,3 +168,17 @@ def test_bundles_ordered_rooms_on_numbered_pages_and_validates_payload_shape_sl5
     ]:
         with pytest.raises(ValidationError):
             SheetSetPayload.model_validate(invalid)
+
+
+def test_offers_greedy_and_tail_filled_arrangements_without_specs_sl5_6():
+    items = [
+        BlockItem("P", "plan", "Plan", (0, 0), (8, 10)),
+        BlockItem("A", "elevation", "A", (0, 0), (6, 7)),
+        BlockItem("B", "elevation", "B", (0, 0), (12, 6)),
+        BlockItem("C", "elevation", "C", (0, 0), (5, 3)),
+        BlockItem("D", "elevation", "D", (0, 0), (4, 3)),
+    ]
+    options = room_block_options(items, 1)
+    assert options[0] == (Arrangement(((0, 1, 2, 3), (4,))), (32.5, 15.875))
+    assert (Arrangement(((0, 3, 4), (1, 2))), (18.5, 19.875)) in options
+    assert all(arrangement.spec == "above" for arrangement, _ in options)

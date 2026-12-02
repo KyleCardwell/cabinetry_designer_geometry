@@ -3,10 +3,10 @@
 import logging
 from dataclasses import dataclass
 from itertools import product
-from math import pi, tan
+from math import ceil, floor, pi, tan
 from typing import Literal
 
-from ezdxf import xref
+from ezdxf import bbox, xref
 from ezdxf.document import Drawing
 from ezdxf.enums import TextEntityAlignment
 from ezdxf.fonts import fonts
@@ -54,6 +54,16 @@ SPEC_RADIUS = 0.125
 SPEC_COLUMN_WIDTH = 1.25
 SPEC_TOP = 0.40625
 SPEC_GAP = 0.5
+GRID = 0.25
+CLEAR_CELLS = 2
+
+
+@dataclass(frozen=True)
+class Arrangement:
+    """Item indexes in drawing order per row, and the spec box placement."""
+
+    rows: tuple[tuple[int, ...], ...]
+    spec: Literal["above", "tucked"] = "above"
 
 
 @dataclass(frozen=True)
@@ -65,6 +75,7 @@ class BlockItem:
     title: str
     low: tuple[float, float]
     high: tuple[float, float]
+    cells: frozenset[tuple[int, int]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -74,7 +85,7 @@ class RoomBlock:
     views: list[tuple[BlockItem, Drawing]]
     room_name: str
     spec: PayloadSheetSpec | None
-    rows: tuple[int, ...] | None = None
+    arrangement: Arrangement | None = None
 
 
 @dataclass(frozen=True)
@@ -189,53 +200,150 @@ def pack_pages(
     return choices, placements, flags
 
 
+def _grid_box(
+    left: float, top: float, right: float, bottom: float, cell: float,
+) -> set[tuple[int, int]]:
+    """Cells overlapped by a box, excluding mere contact with cell edges."""
+    return {(col, row)
+            for col in range(floor(left / cell), ceil(right / cell))
+            for row in range(floor(top / cell), ceil(bottom / cell))}
+
+
+def view_cells(
+    view: Drawing, low: tuple[float, float], high: tuple[float, float], plot_scale: float,
+) -> frozenset[tuple[int, int]]:
+    """Rasterize individual non-frame entity bounds relative to the view's top left."""
+    cells = set()
+    for entity in view.modelspace():
+        if entity.dxf.layer == "FRAME":
+            continue
+        bounds = bbox.extents([entity])
+        if bounds.has_data:
+            cells.update(_grid_box(
+                bounds.extmin.x - low[0], high[1] - bounds.extmax.y,
+                bounds.extmax.x - low[0], high[1] - bounds.extmin.y, GRID * plot_scale,
+            ))
+    return frozenset(cells)
+
+
 def _greedy_room_rows(
     items: list[BlockItem], max_width: float, plot_scale: float, block_left: float = 0,
-) -> list[list[BlockItem]]:
-    """Group views using the original full-width greedy wrap."""
-    rows: list[list[BlockItem]] = []
+) -> tuple[tuple[int, ...], ...]:
+    """Group view indexes using the original full-width greedy wrap."""
+    rows: list[list[int]] = []
     left = block_left
-    for item in items:
+    for index, item in enumerate(items):
         width = item.high[0] - item.low[0]
         if not rows or (rows[-1] and left + width > block_left + max_width):
             rows.append([])
             left = block_left
-        rows[-1].append(item)
+        rows[-1].append(index)
         left += width + VIEW_GAP * plot_scale
+    return tuple(tuple(row) for row in rows)
+
+
+def _row_height(row: list[BlockItem]) -> float:
+    elevations = [item for item in row if item.kind == "elevation"]
+    above = max((item.high[1] for item in elevations), default=0)
+    below = max((max(0, -item.low[1]) for item in elevations), default=0)
+    plan_h = max((item.high[1] - item.low[1] for item in row if item.kind == "plan"),
+                 default=0)
+    return max(plan_h, above + below)
+
+
+def fill_tail(
+    items: list[BlockItem], rows: tuple[tuple[int, ...], ...],
+    max_width: float, plot_scale: float,
+) -> tuple[tuple[int, ...], ...]:
+    """Remove whole last rows by appending their items without increasing row heights."""
+    tolerance = PACK_TOLERANCE * plot_scale
+    while len(rows) > 1:
+        earlier = [list(row) for row in rows[:-1]]
+        lowest = 0
+        for index in rows[-1]:
+            for r in range(lowest, len(earlier)):
+                row = [items[i] for i in earlier[r]]
+                extended = row + [items[index]]
+                width = sum(item.high[0] - item.low[0] for item in extended)
+                width += (len(extended) - 1) * VIEW_GAP * plot_scale
+                if (width <= max_width + tolerance
+                        and abs(_row_height(extended) - _row_height(row)) <= tolerance):
+                    earlier[r].append(index)
+                    lowest = r
+                    break
+            else:
+                return rows
+        rows = tuple(tuple(row) for row in earlier)
     return rows
+
+
+def _tucked_spec_x(
+    items: list[BlockItem], inserts: dict[str, tuple[float, float]],
+    titles: list[tuple[str, tuple[float, float]]], width: float,
+    spec_size: tuple[float, float], top_left: tuple[float, float], plot_scale: float,
+) -> float | None:
+    """Find the nearest clear quarter-inch spec position to the block centre."""
+    block_left, grid_top = top_left
+    cell = GRID * plot_scale
+    spec_cols, spec_rows = (ceil(length / cell) for length in spec_size)
+    occupied = set()
+    for item in items:
+        cells = item.cells or _grid_box(
+            0, 0, item.high[0] - item.low[0], item.high[1] - item.low[1], cell,
+        )
+        x, y = inserts[item.name]
+        dx = round((x + item.low[0] - block_left) / cell)
+        dy = round((grid_top - y - item.high[1]) / cell)
+        occupied.update((col + dx, row + dy) for col, row in cells)
+    font = fonts.make_font(TITLE_FONT, VIEW_TITLE_HEIGHT)
+    for title, (x, y) in titles:
+        text_width = font.text_width(title) * plot_scale
+        occupied.update(_grid_box(
+            x - text_width / 2 - block_left,
+            grid_top - y - VIEW_TITLE_HEIGHT * plot_scale,
+            x + text_width / 2 - block_left,
+            grid_top - y + plot_scale / 16, cell,
+        ))
+    # Only dilated cells in the spec's vertical band can block a candidate.
+    dilated = {(col + dx, row + dy)
+               for col, row in occupied if -CLEAR_CELLS <= row < spec_rows + CLEAR_CELLS
+               for dx in range(-CLEAR_CELLS, CLEAR_CELLS + 1)
+               for dy in range(-CLEAR_CELLS, CLEAR_CELLS + 1)
+               if 0 <= row + dy < spec_rows}
+    candidates = [col for col in range(floor((width - spec_size[0]) / cell) + 1)
+                  if not any((c, r) in dilated
+                             for c in range(col, col + spec_cols)
+                             for r in range(spec_rows))]
+    if not candidates:
+        return None
+    col = min(candidates, key=lambda c: (abs(c * cell + spec_size[0] / 2 - width / 2), c))
+    return col * cell
 
 
 def layout_room_block(
     items: list[BlockItem], top_left: tuple[float, float], max_width: float, plot_scale: float,
-    spec_size: tuple[float, float] | None = None, rows: tuple[int, ...] | None = None,
+    spec_size: tuple[float, float] | None = None, arrangement: Arrangement | None = None,
 ) -> BlockLayout:
     """Wrap or explicitly group items, aligning each row's elevations on their floor."""
     block_left, block_top = top_left
-    if rows is None:
-        item_rows = _greedy_room_rows(items, max_width, plot_scale, block_left)
-    else:
-        item_rows = []
-        offset = 0
-        for length in rows:
-            item_rows.append(items[offset:offset + length])
-            offset += length
+    if arrangement is None:
+        arrangement = Arrangement(_greedy_room_rows(items, max_width, plot_scale, block_left))
+    item_rows = [[items[index] for index in row] for row in arrangement.rows]
+    tucked = spec_size is not None and arrangement.spec == "tucked"
 
     inserts, titles = {}, []
     show_elevation_titles = sum(item.kind == "elevation" for item in items) > 1
     rightmost = block_left
     row_top = block_top - (SPEC_TOP if spec_size is not None else ROOM_TITLE_BAND) * plot_scale
-    if spec_size is not None:
+    if spec_size is not None and not tucked:
         row_top -= spec_size[1] + SPEC_GAP * plot_scale
     baseline = row_top
     for row in item_rows:
-        elevations = [item for item in row if item.kind == "elevation"]
-        above = max((item.high[1] for item in elevations), default=0)
-        below = max((max(0, -item.low[1]) for item in elevations), default=0)
-        plan_h = max((item.high[1] - item.low[1] for item in row if item.kind == "plan"),
-                     default=0)
-        row_bottom = row_top - max(plan_h, above + below)
+        below = max((max(0, -item.low[1]) for item in row if item.kind == "elevation"),
+                    default=0)
+        row_bottom = row_top - _row_height(row)
         floor = row_bottom + below
-        has_titles = show_elevation_titles and bool(elevations)
+        has_titles = show_elevation_titles and any(item.kind == "elevation" for item in row)
         baseline = row_bottom - VIEW_TITLE_DROP * plot_scale if has_titles else row_bottom
         left = block_left
         for item in row:
@@ -253,46 +361,65 @@ def layout_room_block(
     title_anchor = (block_left, block_top - ROOM_TITLE_HEIGHT * plot_scale)
     title_align = TextEntityAlignment.LEFT
     if spec_size is not None:
-        block_width = max(width, spec_size[0])
-        shift = (block_width - width) / 2
-        inserts = {name: (x + shift, y) for name, (x, y) in inserts.items()}
-        titles = [(title, (x + shift, y)) for title, (x, y) in titles]
-        spec_origin = (block_left + (block_width - spec_size[0]) / 2,
-                       block_top - SPEC_TOP * plot_scale)
+        if tucked:
+            x = _tucked_spec_x(items, inserts, titles, width, spec_size,
+                               (block_left, block_top - SPEC_TOP * plot_scale), plot_scale)
+            if x is None:
+                raise ValueError("No free spot for tucked spec box")
+        else:
+            block_width = max(width, spec_size[0])
+            shift = (block_width - width) / 2
+            inserts = {name: (x + shift, y) for name, (x, y) in inserts.items()}
+            titles = [(title, (x + shift, y)) for title, (x, y) in titles]
+            width = block_width
+            x = (width - spec_size[0]) / 2
+        spec_origin = (block_left + x, block_top - SPEC_TOP * plot_scale)
         title_anchor = (spec_origin[0] + spec_size[0] / 2, title_anchor[1])
         title_align = TextEntityAlignment.CENTER
-        width = block_width
+        baseline = min(baseline, spec_origin[1] - spec_size[1])
     return BlockLayout(inserts, titles, width,
-                       block_top - (baseline - BLOCK_BOTTOM * plot_scale),
+                       block_top - baseline + BLOCK_BOTTOM * plot_scale,
                        spec_origin, title_anchor, title_align)
 
 
 def room_block_options(
     items: list[BlockItem], plot_scale: float, spec_size: tuple[float, float] | None = None,
-) -> list[tuple[tuple[int, ...], tuple[float, float]]]:
-    """Keep the greedy layout first, followed by distinct fitting layout choices."""
+) -> list[tuple[Arrangement, tuple[float, float]]]:
+    """Keep greedy first, then distinct fitting plain and tucked arrangements."""
     max_width = DRAWABLE_WIDTH * plot_scale
 
-    def measure(rows):
+    def measure(arrangement):
         layout = layout_room_block(items, (0, 0), max_width, plot_scale,
-                                   spec_size=spec_size, rows=rows)
-        return rows, (layout.width / plot_scale, layout.height / plot_scale)
+                                   spec_size=spec_size, arrangement=arrangement)
+        return arrangement, (layout.width / plot_scale, layout.height / plot_scale)
 
-    greedy = tuple(len(row) for row in _greedy_room_rows(items, max_width, plot_scale))
-    options = [measure(greedy)]
-    if len(items) > 12 or not items:
-        return options
-    for breaks in product((False, True), repeat=len(items) - 1):
-        rows = [1]
-        for split in breaks:
-            if split:
-                rows.append(1)
-            else:
-                rows[-1] += 1
-        rows = tuple(rows)
-        if rows == greedy:
-            continue
-        option = measure(rows)
+    greedy = _greedy_room_rows(items, max_width, plot_scale)
+    arrangements = [Arrangement(greedy)]
+    if 0 < len(items) <= 12:
+        for breaks in product((False, True), repeat=len(items) - 1):
+            rows = [[0]]
+            for index, split in enumerate(breaks, start=1):
+                if split:
+                    rows.append([])
+                rows[-1].append(index)
+            arrangement = Arrangement(tuple(tuple(row) for row in rows))
+            if arrangement != arrangements[0]:
+                arrangements.append(arrangement)
+    plain = list(dict.fromkeys(
+        candidate for arrangement in arrangements
+        for candidate in (arrangement, Arrangement(fill_tail(
+            items, arrangement.rows, max_width, plot_scale,
+        )))
+    ))
+    candidates = plain[:]
+    if spec_size is not None and len(items) <= 12:
+        candidates.extend(Arrangement(arrangement.rows, "tucked") for arrangement in plain)
+    options = [measure(candidates[0])]
+    for arrangement in candidates[1:]:
+        try:
+            option = measure(arrangement)
+        except ValueError:
+            continue  # This tucked arrangement has no clear spot.
         width, height = option[1]
         if width > DRAWABLE_WIDTH + PACK_TOLERANCE or height > DRAWABLE_HEIGHT + PACK_TOLERANCE:
             continue
@@ -306,7 +433,8 @@ def room_block_options(
                    and (w < option[1][0] or h < option[1][1])
                    for _, (w, h) in options)
     ]
-    remaining.sort(key=lambda option: (-option[1][0], option[1][1], option[0]))
+    remaining.sort(key=lambda option: (option[0].spec == "tucked", -option[1][0],
+                                       option[1][1], option[0].rows))
     return options[:1] + remaining[:OPTION_LIMIT - 1]
 
 
@@ -707,13 +835,13 @@ def new_sheet_doc(sheet: PayloadSheet, plot_scale: float) -> Drawing:
 def draw_room_block(
     doc: Drawing, views: list[tuple[BlockItem, Drawing]], spec: PayloadSheetSpec | None,
     plot_scale: float, *, room_name: str, top_left: tuple[float, float],
-    rows: tuple[int, ...] | None = None,
+    arrangement: Arrangement | None = None,
 ) -> None:
     """Draw one full-size room block at its top left in model inches."""
     max_width = DRAWABLE_WIDTH * plot_scale
     spec_size = spec_box_size(spec, plot_scale) if spec is not None else None
     layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale,
-                               spec_size=spec_size, rows=rows)
+                               spec_size=spec_size, arrangement=arrangement)
     if layout.width > max_width or layout.height > DRAWABLE_HEIGHT * plot_scale:
         logger.warning("Sheet room block %s exceeds the drawable area; keeping it full size", room_name)
     for item, view in views:
@@ -735,12 +863,13 @@ def draw_room_block(
 
 def make_sheet_doc(
     views: list[tuple[BlockItem, Drawing]], sheet: PayloadSheet, plot_scale: float,
-    *, room_name: str = "", rows: tuple[int, ...] | None = None,
+    *, room_name: str = "", arrangement: Arrangement | None = None,
 ) -> Drawing:
     """Import title-free views and draw their room block at the drawable area's top left."""
     doc = new_sheet_doc(sheet, plot_scale)
     draw_room_block(doc, views, sheet.spec, plot_scale, room_name=room_name,
-                    top_left=(DRAWABLE_LEFT * plot_scale, DRAWABLE_TOP * plot_scale), rows=rows)
+                    top_left=(DRAWABLE_LEFT * plot_scale, DRAWABLE_TOP * plot_scale),
+                    arrangement=arrangement)
     frame_drawing(doc, plot_scale, padding=0)
     doc.update_extents()
     return doc
@@ -754,7 +883,8 @@ def make_sheet_page(
     doc = new_sheet_doc(sheet, plot_scale)
     for block, top_left in blocks:
         draw_room_block(doc, block.views, block.spec, plot_scale, room_name=block.room_name,
-                        top_left=tuple(value * plot_scale for value in top_left), rows=block.rows)
+                        top_left=tuple(value * plot_scale for value in top_left),
+                        arrangement=block.arrangement)
     for start, end in dividers:
         doc.modelspace().add_line(
             tuple(value * plot_scale for value in start),

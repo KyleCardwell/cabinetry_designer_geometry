@@ -20,7 +20,7 @@ from .pdf import render_pdf
 from .plan_dxf import make_plan_doc
 from .sheet import (
     BlockItem, RoomBlock, block_dividers, make_sheet_doc, make_sheet_page,
-    pack_pages, room_block_options, spec_box_size,
+    pack_pages, room_block_options, spec_box_size, view_cells,
 )
 
 
@@ -42,9 +42,9 @@ def room_sheet_views(
     views = []
     for name, kind, title, view in sheet_views:
         low, high = view.header["$EXTMIN"], view.header["$EXTMAX"]
-        item = BlockItem(name, kind, title,
-                         (low[0] + padding, low[1] + padding),
-                         (high[0] - padding, high[1] - padding))
+        low = (low[0] + padding, low[1] + padding)
+        high = (high[0] - padding, high[1] - padding)
+        item = BlockItem(name, kind, title, low, high, view_cells(view, low, high, plot_scale))
         views.append((item, view))
     return views
 
@@ -67,9 +67,9 @@ def draw(payload: dict) -> dict:
         spec_size = spec_box_size(model.sheet.spec, plot_scale) if model.sheet.spec is not None else None
         options = room_block_options([item for item, _ in views], plot_scale, spec_size)
         choices, _, _ = pack_pages([[size for _, size in options]])
-        rows = options[choices[0]][0]
+        arrangement = options[choices[0]][0]
         sheet_doc = make_sheet_doc(views, model.sheet, plot_scale, room_name=model.room.name,
-                                  rows=rows)
+                                  arrangement=arrangement)
         files.append(("sheet-1.dxf", doc_to_bytes(sheet_doc)))
         files.append(("drawings.pdf", render_pdf([sheet_doc], "archD", plot_scale, sheet=True)))
     elif docs:
@@ -106,8 +106,8 @@ def draw_sheets(payload: dict) -> dict:
     ])
     sizes = []
     for index, choice in enumerate(choices):
-        rows, size = options[index][choice]
-        blocks[index] = replace(blocks[index], rows=rows)
+        arrangement, size = options[index][choice]
+        blocks[index] = replace(blocks[index], arrangement=arrangement)
         sizes.append(size)
     dividers = block_dividers(sizes, placements)
     page_rooms = {}
