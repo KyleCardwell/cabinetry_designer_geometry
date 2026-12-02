@@ -64,7 +64,12 @@ def draw(payload: dict) -> dict:
         docs.append(doc)
     if model.sheet is not None:
         views = room_sheet_views(model.room, model.plan, model.elevations, plot_scale)
-        sheet_doc = make_sheet_doc(views, model.sheet, plot_scale, room_name=model.room.name)
+        spec_size = spec_box_size(model.sheet.spec, plot_scale) if model.sheet.spec is not None else None
+        options = room_block_options([item for item, _ in views], plot_scale, spec_size)
+        choices, _, _ = pack_pages([[size for _, size in options]])
+        rows = options[choices[0]][0]
+        sheet_doc = make_sheet_doc(views, model.sheet, plot_scale, room_name=model.room.name,
+                                  rows=rows)
         files.append(("sheet-1.dxf", doc_to_bytes(sheet_doc)))
         files.append(("drawings.pdf", render_pdf([sheet_doc], "archD", plot_scale, sheet=True)))
     elif docs:

@@ -156,21 +156,54 @@ def test_room_block_wraps_views_and_aligns_elevation_floors_sl3(case):
     if case == "rows":
         rows = {}
         for item in items:
-            floor = layout.inserts[item.name][1] + (item.low[1] if item.kind == "plan" else 0)
+            floor = layout.inserts["VIEW_A" if item.kind == "plan" else item.name][1]
             rows.setdefault(floor, []).append(item.name)
         assert list(rows.values()) == [["VIEW_PLAN", "VIEW_A"], ["VIEW_B", "VIEW_C"]]
     elif case == "inserts":
         assert layout.inserts == {
-            "VIEW_PLAN": (-414, 105), "VIEW_A": (-150, 75),
-            "VIEW_B": (-420, -95), "VIEW_C": (-168, -95),
+            "VIEW_PLAN": (-414, 105), "VIEW_A": (-150, 95),
+            "VIEW_B": (-420, -75), "VIEW_C": (-168, -75),
         }
     elif case == "titles":
         assert layout.titles == [
-            ("Plan", (-300, 43)), ("Elevation A", (-18, 43)),
-            ("Elevation B", (-300, -127)), ("Elevation C", (12, -127)),
+            ("Elevation A", (-18, 63)),
+            ("Elevation B", (-300, -107)), ("Elevation C", (12, -107)),
         ]
     else:
-        assert (layout.width, layout.height) == (612, 409)
+        assert (layout.width, layout.height) == (612, 389)
+
+
+@pytest.mark.parametrize("items, rows, inserts, titles, size", [
+    (
+        [
+            BlockItem("Plan", "plan", "Plan", (0, 0), (8, 10)),
+            BlockItem("A", "elevation", "A", (0, -1.5), (6, 5)),
+            BlockItem("B", "elevation", "B", (0, 0), (4, 4)),
+        ],
+        (3,),
+        {"Plan": (0, -10.875), "A": (8.5, -9.375), "B": (15, -9.375)},
+        [("A", (11.5, -11.375)), ("B", (17, -11.375))],
+        (19, 11.625),
+    ),
+    (
+        [
+            BlockItem("Plan", "plan", "Plan", (0, 0), (8, 5)),
+            BlockItem("A", "elevation", "A", (0, 0), (6, 7)),
+        ],
+        (2,),
+        {"Plan": (0, -5.875), "A": (8.5, -7.875)},
+        [],
+        (14.5, 8.125),
+    ),
+], ids=["taller plan", "one elevation"])
+def test_sizes_rows_for_plans_and_omits_redundant_view_titles_sl5_5(
+    items, rows, inserts, titles, size,
+):
+    """Place the hand-checked views and reserve space only for visible titles (SL5.5)."""
+    layout = layout_room_block(items, (0, 0), 33.0625, 1, rows=rows)
+    assert layout.inserts == inserts
+    assert layout.titles == titles
+    assert (layout.width, layout.height) == size
 
 
 def test_sheet_title_style_uses_the_shipped_architects_daughter_font_sl3():
@@ -189,9 +222,9 @@ def test_sheet_bundle_draws_underlined_room_and_view_titles_sl3():
         doc = ezdxf.read(io.StringIO(archive.read("sheet-1.dxf").decode("utf-8")))
     titles = list(doc.modelspace().query('TEXT[layer=="TITLE"]'))
     titles = [entity for entity in titles if entity.dxf.style == TITLE_STYLE]
-    assert [entity.dxf.text for entity in titles] == [PAYLOAD["room"]["name"], "Plan", "Elevation A"]
+    assert [entity.dxf.text for entity in titles] == [PAYLOAD["room"]["name"]]
     underlines = list(doc.modelspace().query('LINE[layer=="TITLE"]'))
-    assert len(underlines) == len(titles) == 3
+    assert len(underlines) == len(titles) == 1
     for index, (title, line) in enumerate(zip(titles, underlines)):
         align, anchor, _ = title.get_placement()
         assert align == (TextEntityAlignment.LEFT if index == 0 else TextEntityAlignment.CENTER)
@@ -219,21 +252,21 @@ def test_spec_box_centres_room_title_and_offsets_view_rows_sl4_1(case):
     ]
     if case == "views wider than box":
         spec_size = (144, 54)
-        origin, anchor, size = (-186, 266.25), (-114, 270), (612, 463.75)
+        origin, anchor, size = (-186, 266.25), (-114, 270), (612, 443.75)
         inserts = {
-            "VIEW_PLAN": (-414, 50.25), "VIEW_A": (-150, 20.25),
-            "VIEW_B": (-420, -149.75), "VIEW_C": (-168, -149.75),
+            "VIEW_PLAN": (-414, 50.25), "VIEW_A": (-150, 40.25),
+            "VIEW_B": (-420, -129.75), "VIEW_C": (-168, -129.75),
         }
         titles = [
-            ("Plan", (-300, -11.75)), ("Elevation A", (-18, -11.75)),
-            ("Elevation B", (-300, -181.75)), ("Elevation C", (12, -181.75)),
+            ("Elevation A", (-18, 8.25)),
+            ("Elevation B", (-300, -161.75)), ("Elevation C", (12, -161.75)),
         ]
     else:
         items = items[2:3]
         spec_size = (360, 54)
-        origin, anchor, size = (-420, 266.25), (-240, 270), (360, 197.75)
+        origin, anchor, size = (-420, 266.25), (-240, 270), (360, 185.75)
         inserts = {"VIEW_B": (-360, 104.25)}
-        titles = [("Elevation B", (-240, 84.25))]
+        titles = []
     layout = layout_room_block(items, (-420, 276), 793.5, 24, spec_size=spec_size)
     assert layout.spec_origin == origin
     assert layout.title_anchor == anchor

@@ -221,27 +221,30 @@ def layout_room_block(
             offset += length
 
     inserts, titles = {}, []
+    show_elevation_titles = sum(item.kind == "elevation" for item in items) > 1
     rightmost = block_left
     row_top = block_top - (SPEC_TOP if spec_size is not None else ROOM_TITLE_BAND) * plot_scale
     if spec_size is not None:
         row_top -= spec_size[1] + SPEC_GAP * plot_scale
     baseline = row_top
     for row in item_rows:
-        floor = row_top - max(
-            item.high[1] - item.low[1] if item.kind == "plan" else item.high[1]
-            for item in row
-        )
-        lowest = floor - max(
-            0 if item.kind == "plan" else max(0, -item.low[1]) for item in row
-        )
-        baseline = lowest - VIEW_TITLE_DROP * plot_scale
+        elevations = [item for item in row if item.kind == "elevation"]
+        above = max((item.high[1] for item in elevations), default=0)
+        below = max((max(0, -item.low[1]) for item in elevations), default=0)
+        plan_h = max((item.high[1] - item.low[1] for item in row if item.kind == "plan"),
+                     default=0)
+        row_bottom = row_top - max(plan_h, above + below)
+        floor = row_bottom + below
+        has_titles = show_elevation_titles and bool(elevations)
+        baseline = row_bottom - VIEW_TITLE_DROP * plot_scale if has_titles else row_bottom
         left = block_left
         for item in row:
             width = item.high[0] - item.low[0]
             inserts[item.name] = (
-                left - item.low[0], floor - item.low[1] if item.kind == "plan" else floor,
+                left - item.low[0], row_top - item.high[1] if item.kind == "plan" else floor,
             )
-            titles.append((item.title, (left + width / 2, baseline)))
+            if show_elevation_titles and item.kind == "elevation":
+                titles.append((item.title, (left + width / 2, baseline)))
             rightmost = max(rightmost, left + width)
             left += width + VIEW_GAP * plot_scale
         row_top = baseline - ROW_GAP * plot_scale
@@ -732,12 +735,12 @@ def draw_room_block(
 
 def make_sheet_doc(
     views: list[tuple[BlockItem, Drawing]], sheet: PayloadSheet, plot_scale: float,
-    *, room_name: str = "",
+    *, room_name: str = "", rows: tuple[int, ...] | None = None,
 ) -> Drawing:
     """Import title-free views and draw their room block at the drawable area's top left."""
     doc = new_sheet_doc(sheet, plot_scale)
     draw_room_block(doc, views, sheet.spec, plot_scale, room_name=room_name,
-                    top_left=(DRAWABLE_LEFT * plot_scale, DRAWABLE_TOP * plot_scale))
+                    top_left=(DRAWABLE_LEFT * plot_scale, DRAWABLE_TOP * plot_scale), rows=rows)
     frame_drawing(doc, plot_scale, padding=0)
     doc.update_extents()
     return doc
