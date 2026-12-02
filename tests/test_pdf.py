@@ -16,7 +16,8 @@ from pypdf import PdfReader
 from pypdf.generic import ContentStream
 
 from src.drawing import bundle, elevation_dxf, plan_dxf
-from src.drawing.models import DrawingPayload
+from src.drawing.models import DrawingPayload, PayloadPartNumber
+from src.drawing.part_numbers import add_part_numbers
 from src.drawing.pdf import fit_page, render_pdf, scale_label
 from src.dxf.writer import create_dxf_document, doc_to_bytes, frame_drawing
 from tests.test_drawing_frame import ELEVATIONS, PLAN
@@ -248,13 +249,16 @@ def test_render_preserves_page_scale_lineweights_colours_and_invisible_points(mo
         assert not ax.axison
         # The frame's PDMODE=1 points produce no scatter collections.
         assert not ax.collections
-        note = fig.texts[0]
-        assert note.get_text() == "NOT TO SCALE"
-        assert note.get_position() == (11 - 3 / 16, 3 / 16)
-        assert note.get_ha() == "right"
-        assert note.get_fontfamily()[0] in {"Arial", "Liberation Sans", "Arimo", "sans-serif"}
-        assert note.get_fontsize() == 9
-        assert note.get_color() == "black"
+        if fig.texts:
+            note = fig.texts[0]
+            assert note.get_text() == "NOT TO SCALE"
+            assert note.get_position() == (11 - 3 / 16, 3 / 16)
+            assert note.get_ha() == "right"
+            assert note.get_fontfamily()[0] in {"Arial", "Liberation Sans", "Arimo", "sans-serif"}
+            assert note.get_fontsize() == 9
+            assert note.get_color() == "black"
+        else:
+            assert fig.get_facecolor()[-1] == 0
         return result
 
     monkeypatch.setattr(PdfPages, "savefig", save)
@@ -266,6 +270,7 @@ def test_render_preserves_page_scale_lineweights_colours_and_invisible_points(mo
     objects = page["/Resources"]["/XObject"].get_object()
     assert all(obj.get_object()["/Subtype"] != "/Image" for obj in objects.values())
     operations = ContentStream(page.get_contents(), reader).operations
+    operations += ContentStream(objects["/FFPartNumbers"].get_object(), reader).operations
     widths = [float(args[0]) for args, op in operations if op == b"w"]
     assert any(width == pytest.approx(0.50 * 72 / 25.4) for width in widths)
     assert any(width == pytest.approx(0.18 * 72 / 25.4) for width in widths)
@@ -274,3 +279,87 @@ def test_render_preserves_page_scale_lineweights_colours_and_invisible_points(mo
     assert any(list(args) == [1, 0, 0] for args, op in operations if op == b"RG")
     assert any(list(args) in ([0], [0, 0, 0]) for args, op in operations if op in (b"G", b"RG"))
     assert any(0 < float(args[0]) < 1 and len(set(args)) == 1 for args, op in operations if op in (b"g", b"rg"))
+
+
+@pytest.mark.parametrize("location", ["modelspace", "block", "none"])
+def test_part_numbers_have_a_visible_pdf_layer_sl5_4(location):
+    doc = create_dxf_document()
+    msp = doc.modelspace()
+    msp.add_line((0, 0), (96, 48), dxfattribs={"layer": "WALLS"})
+    if location != "none":
+        target = doc.blocks.new("VIEW") if location == "block" else msp
+        add_part_numbers(target, [PayloadPartNumber(
+            key="part-1", text="P42", x=48, z=24, width=12, height=6,
+        )])
+        if location == "block":
+            target.add_line((0, 48), (96, 0), dxfattribs={"layer": "DOOR_DETAILS"})
+            msp.add_blockref("VIEW", (0, 0), dxfattribs={"layer": "FACES"})
+    frame_drawing(doc, 24)
+    doc.update_extents()
+    data = render_pdf([doc], "letter", 24, sheet=location == "block")
+    reader = PdfReader(io.BytesIO(data))
+    root = reader.trailer["/Root"]
+    page = reader.pages[0]
+    forms = [obj.get_object() for obj in page["/Resources"]["/XObject"].values()
+             if obj.get_object().get("/Subtype") == "/Form" and "/OC" in obj.get_object()]
+    if location == "none":
+        assert "/OCProperties" not in root
+        assert not forms
+        return
+    properties = root["/OCProperties"]
+    assert len(properties["/OCGs"]) == 1
+    ocg = properties["/OCGs"][0]
+    assert ocg.get_object()["/Name"] == "Part numbers"
+    default = properties["/D"]
+    assert default["/Name"] == "Layers"
+    assert default["/BaseState"] == "/ON"
+    assert list(default["/ON"]) == list(default["/Order"]) == [ocg]
+    assert not default["/OFF"]
+    assert len(forms) == 1
+    assert forms[0].raw_get("/OC") == ocg
+    assert list(forms[0]["/BBox"]) == list(page.mediabox)
+    base_operations = ContentStream(page.get_contents(), reader).operations
+    assert base_operations[-3:] == [
+        ([], b"q"), (["/FFPartNumbers"], b"Do"), ([], b"Q"),
+    ]
+    overlay_operations = ContentStream(forms[0], reader).operations
+    assert not any(list(args) == [1, 0, 0] for args, op in base_operations if op == b"RG")
+    assert any(list(args) == [1, 0, 0] for args, op in overlay_operations if op == b"RG")
+    assert any(float(args[0]) == pytest.approx(0.50 * 72 / 25.4)
+               for args, op in base_operations if op == b"w")
+    assert not any(float(args[0]) == pytest.approx(0.50 * 72 / 25.4)
+                   for args, op in overlay_operations if op == b"w")
+    if location == "block":
+        assert any(float(args[0]) == pytest.approx(0.09 * 72 / 25.4)
+                   for args, op in base_operations if op == b"w")
+    if location == "modelspace":
+        assert render_pdf([doc], "letter", 24) == data
+
+
+def test_sheet_badges_use_their_own_overlay_on_each_page_sl5_4():
+    docs = []
+    for text in ("P1", None, "P2"):
+        doc = create_dxf_document()
+        doc.modelspace().add_line((0, 0), (96, 48), dxfattribs={"layer": "WALLS"})
+        if text:
+            view = doc.blocks.new("VIEW")
+            add_part_numbers(view, [PayloadPartNumber(
+                key=text, text=text, x=48, z=24, width=12, height=6,
+            )])
+            doc.modelspace().add_blockref("VIEW", (0, 0), dxfattribs={"layer": "FACES"})
+        frame_drawing(doc, 24)
+        doc.update_extents()
+        docs.append(doc)
+    reader = PdfReader(io.BytesIO(render_pdf(docs, "archD", 24, sheet=True)))
+    assert len(reader.pages) == 3
+    ocgs = reader.trailer["/Root"]["/OCProperties"]["/OCGs"]
+    assert len(ocgs) == 1
+    overlays = []
+    for page, text in zip(reader.pages, ("P1", None, "P2")):
+        forms = [obj.get_object() for obj in page["/Resources"]["/XObject"].values()
+                 if "/OC" in obj.get_object()]
+        assert len(forms) == (1 if text else 0)
+        if forms:
+            assert forms[0].raw_get("/OC") == ocgs[0]
+            overlays.append(forms[0].get_data())
+    assert overlays[0] != overlays[1]

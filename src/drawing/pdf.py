@@ -2,6 +2,7 @@
 
 import io
 import logging
+from contextlib import ExitStack
 from math import isclose
 
 from ezdxf.addons.drawing import Frontend, RenderContext
@@ -46,12 +47,72 @@ def scale_label(plot_scale: float, to_scale: bool) -> str:
     return f"SCALE 1:{plot_scale:g}"
 
 
+def _add_part_number_layer(base_pdf: bytes, overlay_pdf: bytes, pages: list[int]) -> bytes:
+    """Attach sparse overlay pages as Forms sharing one visible optional-content group."""
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import (
+        ArrayObject, DecodedStreamObject, DictionaryObject, NameObject,
+        NumberObject, TextStringObject,
+    )
+
+    writer = PdfWriter()
+    writer.clone_document_from_reader(PdfReader(io.BytesIO(base_pdf)))
+    # Optional content groups were introduced in PDF 1.5.
+    writer.pdf_header = "%PDF-1.5"
+    overlays = PdfReader(io.BytesIO(overlay_pdf))
+    ocg = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/OCG"),
+        NameObject("/Name"): TextStringObject("Part numbers"),
+    }))
+    writer._root_object[NameObject("/OCProperties")] = DictionaryObject({
+        NameObject("/OCGs"): ArrayObject([ocg]),
+        NameObject("/D"): DictionaryObject({
+            NameObject("/Name"): TextStringObject("Layers"),
+            NameObject("/BaseState"): NameObject("/ON"),
+            NameObject("/ON"): ArrayObject([ocg]),
+            NameObject("/OFF"): ArrayObject(),
+            NameObject("/Order"): ArrayObject([ocg]),
+        }),
+    })
+    for page_index, overlay in zip(pages, overlays.pages):
+        page = writer.pages[page_index]
+        form = DecodedStreamObject()
+        form.set_data(overlay.get_contents().get_data())
+        form.update({
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Form"),
+            NameObject("/FormType"): NumberObject(1),
+            NameObject("/BBox"): overlay.mediabox.clone(writer),
+            NameObject("/Resources"): overlay["/Resources"].clone(writer),
+            NameObject("/OC"): ocg,
+        })
+        # Matplotlib shares resources across pages; isolate each page's Form map.
+        resources = DictionaryObject(page["/Resources"])
+        resources[NameObject("/XObject")] = DictionaryObject(
+            resources["/XObject"] if "/XObject" in resources else {},
+        )
+        page[NameObject("/Resources")] = resources
+        resources["/XObject"][NameObject("/FFPartNumbers")] = writer._add_object(form)
+        contents = DecodedStreamObject()
+        contents.set_data(page.get_contents().get_data() + b"\nq /FFPartNumbers Do Q\n")
+        page[NameObject("/Contents")] = writer._add_object(contents)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
 def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str | None = None,
                *, sheet: bool = False) -> bytes:
     """Render documents; sheets use Arch D with their own title-block notes."""
     if sheet:
         paper = "archD"
     buffer = io.BytesIO()
+    overlay_buffer = io.BytesIO()
+    part_number_pages = [
+        index for index, doc in enumerate(docs)
+        if any(entity.dxf.get("layer", "").upper() == "PART_NUMBERS"
+               for block in doc.blocks for entity in block)
+    ]
     available_fonts = {font.name for font in font_manager.fontManager.ttflist}
     note_family = next(
         (family for family in (TEXT_FAMILY, "Liberation Sans", "Arimo") if family in available_fonts),
@@ -64,7 +125,11 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
         lineweight_scaling=72 / 25.4,
         min_lineweight=0,
     )
-    with PdfPages(buffer, metadata={"CreationDate": None, "ModDate": None}) as pdf:
+    metadata = {"CreationDate": None, "ModDate": None}
+    with ExitStack() as stack:
+        pdf = stack.enter_context(PdfPages(buffer, metadata=metadata))
+        overlays = (stack.enter_context(PdfPages(overlay_buffer, metadata=metadata))
+                    if part_number_pages else None)
         for page, doc in enumerate(docs, start=1):
             low, high = doc.header["$EXTMIN"], doc.header["$EXTMAX"]
             w, h, scale, to_scale = fit_page(high[0] - low[0], high[1] - low[1], paper, plot_scale)
@@ -75,9 +140,24 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
             backend = MatplotlibBackend(ax, adjust_figure=False)
             ax.set_xlim(cx - w * scale / 2, cx + w * scale / 2)
             ax.set_ylim(cy - h * scale / 2, cy + h * scale / 2)
-            Frontend(RenderContext(doc), backend, config=config).draw_layout(
-                doc.modelspace(), finalize=False,
-            )
+
+            def draw(backend, *, overlay=False):
+                def visibility(entity, properties):
+                    # INSERTs must be walked even when their own layer is filtered.
+                    if entity.dxftype() == "INSERT":
+                        if overlay:
+                            properties.is_visible = True
+                    elif (entity.dxf.layer.upper() == "PART_NUMBERS") != overlay:
+                        properties.is_visible = False
+
+                frontend = Frontend(
+                    RenderContext(doc), backend,
+                    config=config.with_changes(background_policy=BackgroundPolicy.OFF) if overlay else config,
+                )
+                frontend.push_property_override_function(visibility)
+                frontend.draw_layout(doc.modelspace(), finalize=False)
+
+            draw(backend)
             if not sheet:
                 label = scale_label(plot_scale, to_scale)
                 fig.text(
@@ -98,4 +178,16 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
                 logger.info("PDF page %d revision: %s", page, revision)
             pdf.savefig(fig, bbox_inches=None)
             fig.clear()
+            if page - 1 in part_number_pages:
+                fig = Figure(figsize=(w, h), facecolor="none")
+                ax = fig.add_axes((0, 0, 1, 1))
+                ax.set_axis_off()
+                backend = MatplotlibBackend(ax, adjust_figure=False)
+                ax.set_xlim(cx - w * scale / 2, cx + w * scale / 2)
+                ax.set_ylim(cy - h * scale / 2, cy + h * scale / 2)
+                draw(backend, overlay=True)
+                overlays.savefig(fig, bbox_inches=None)
+                fig.clear()
+    if part_number_pages:
+        return _add_part_number_layer(buffer.getvalue(), overlay_buffer.getvalue(), part_number_pages)
     return buffer.getvalue()

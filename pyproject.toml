@@ -14,13 +14,13 @@ dependencies = [
     "numpy>=1.26.0",
     "matplotlib>=3.8.0",
     "svgelements>=1.9",
+    "pypdf>=4.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
-    "pypdf>=4.0.0",
 ]
 server = [
     "fastapi>=0.109.0",
