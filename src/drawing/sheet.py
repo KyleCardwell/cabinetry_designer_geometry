@@ -33,6 +33,7 @@ DRAWABLE_HEIGHT = 23
 DRAWABLE_RIGHT = DRAWABLE_LEFT + DRAWABLE_WIDTH
 DRAWABLE_BOTTOM = DRAWABLE_TOP - DRAWABLE_HEIGHT
 BLOCK_GAP = 1
+DIVIDER_CLEAR = 0.5
 PACK_TOLERANCE = 1e-6
 OPTION_LIMIT = 6
 PAGE_ROOM_LIMIT = 6
@@ -125,15 +126,26 @@ def block_dividers(
     lines = {page: [] for page, _, _ in placements}
     for (width, height), (page, left, top) in zip(sizes, placements):
         shelves.setdefault((page, top), []).append((left, width, height))
+    last_shelf = {page: top for page, top in shelves}
+    border_top = BORDER_LINES[0][0][1] - DIVIDER_CLEAR
+    border_bottom = BORDER_LINES[1][0][1] + DIVIDER_CLEAR
+    border_left = BORDER_LINES[2][0][0] + DIVIDER_CLEAR
+    title_left = BORDER_LINES[6][0][0] - DIVIDER_CLEAR
     previous_bottom = {}
     for (page, top), blocks in shelves.items():
         bottom = top - max(height for _, _, height in blocks)
+        divider_top = border_top
         if page in previous_bottom:
             y = previous_bottom[page] - BLOCK_GAP / 2
-            lines[page].append(((DRAWABLE_LEFT, y), (DRAWABLE_RIGHT, y)))
+            lines[page].append(((border_left, y), (title_left, y)))
+            divider_top = y - DIVIDER_CLEAR
+        divider_bottom = (
+            border_bottom if top == last_shelf[page]
+            else bottom - BLOCK_GAP / 2 + DIVIDER_CLEAR
+        )
         for left, width, _ in blocks[:-1]:
             x = left + width + BLOCK_GAP / 2
-            lines[page].append(((x, top), (x, bottom)))
+            lines[page].append(((x, divider_top), (x, divider_bottom)))
         previous_bottom[page] = bottom
     return lines
 

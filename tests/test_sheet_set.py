@@ -63,7 +63,22 @@ def test_chooses_room_layouts_per_page_in_room_order_sl5_2(options, choices, pla
         [(20, 10), (12, 8), (15, 9), (30, 12)],
         [(1, -17.5, 11.5), (1, 3.5, 11.5), (1, -17.5, .5), (2, -17.5, 11.5)],
         [],
-        {1: [((3, 11.5), (3, 1.5)), ((-17.5, 1), (15.5625, 1))], 2: []},
+        {1: [((3, 11.25), (3, 1.5)), ((-17.25, 1), (15.3125, 1))], 2: []},
+    ),
+    (
+        [(20, 10), (12, 8), (15, 9), (16, 9)],
+        [(1, -17.5, 11.5), (1, 3.5, 11.5), (1, -17.5, .5), (1, -1.5, .5)],
+        [],
+        {1: [
+            ((3, 11.25), (3, 1.5)), ((-17.25, 1), (15.3125, 1)),
+            ((-2, .5), (-2, -11.25)),
+        ]},
+    ),
+    (
+        [(15.8, 20.6), (15.9, 18.4)],
+        [(1, -17.5, 11.5), (1, -.7, 11.5)],
+        [],
+        {1: [((-1.2, 11.25), (-1.2, -11.25))]},
     ),
     (
         [(10, 5), (40, 10), (10, 5)],
@@ -78,12 +93,20 @@ def test_chooses_room_layouts_per_page_in_room_order_sl5_2(options, choices, pla
         {1: [], 2: []},
     ),
 ])
-def test_packs_shelves_and_isolates_oversized_blocks_with_dividers_sl5(sizes, expected, flags, dividers):
-    """Pack hand-checked room sizes and divide only neighbouring blocks (SL5)."""
+def test_packs_shelves_with_dividers_clear_of_borders_and_isolates_oversized_blocks_sl5_2_1(
+    sizes, expected, flags, dividers,
+):
+    """Pack hand-checked sizes with dividers clear of borders and shelves (SL5.2.1)."""
     placements, actual_flags = pack_blocks(sizes)
-    assert placements == expected
+    for actual, wanted in zip(placements, expected, strict=True):
+        assert actual == pytest.approx(wanted)
     assert actual_flags == flags
-    assert block_dividers(sizes, placements) == dividers
+    actual_dividers = block_dividers(sizes, placements)
+    assert actual_dividers.keys() == dividers.keys()
+    for page, expected_lines in dividers.items():
+        for actual, wanted in zip(actual_dividers[page], expected_lines, strict=True):
+            for point, expected_point in zip(actual, wanted, strict=True):
+                assert point == pytest.approx(expected_point)
 
 
 def test_names_pages_with_sanitized_job_and_ordered_full_room_names_sl5():
