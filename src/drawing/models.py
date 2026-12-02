@@ -360,6 +360,23 @@ class PayloadHiddenEdges(BaseModel):
     right: list[PayloadEdgeSpan] = []
 
 
+class PayloadTrim(BaseModel):
+    """Where the wall's top and floor lines stop at a cut-off end, in the face's own x
+    (SL5.3.1); no side line on a trimmed side.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    left: float | None = None
+    right: float | None = None
+
+    @model_validator(mode="after")
+    def check_order(self):
+        if self.left is not None and self.right is not None and self.left > self.right:
+            raise ValueError("Trim left must not exceed its right")
+        return self
+
+
 class PayloadFace(BaseModel):
     """One combined elevation face, offset along x with optional depth-note text.
 
@@ -378,6 +395,16 @@ class PayloadFace(BaseModel):
     height: float = Field(gt=0)
     note: str | None = Field(default=None, min_length=1)
     hiddenEdges: PayloadHiddenEdges | None = None
+    trim: PayloadTrim | None = None
+    """Top/floor outline limits in this face's own x, omitting trimmed side lines (SL5.3.1)."""
+
+    @model_validator(mode="after")
+    def check_trim_bounds(self):
+        if self.trim is not None:
+            for value in (self.trim.left, self.trim.right):
+                if value is not None and not 0 <= value <= self.length:
+                    raise ValueError("Trim must fit inside the face's length")
+        return self
 
 
 class PayloadElevation(BaseModel):
@@ -396,6 +423,8 @@ class PayloadElevation(BaseModel):
     faces: list[PayloadFace] | None = None
     hiddenEdges: PayloadHiddenEdges | None = None
     """Side-edge spans of the wall outline left undrawn when faces is absent (SL5.3 cut-off ends)."""
+    trim: PayloadTrim | None = None
+    """Top/floor outline limits when faces is absent, omitting trimmed side lines (SL5.3.1)."""
 
     parts: list[PayloadPart] = []
     dimensions: list[PayloadDimension] = []
@@ -415,6 +444,14 @@ class PayloadElevation(BaseModel):
     partNumbers: list[PayloadPartNumber] = []
     # Pre-positioned notes (SL4), each naming a part in this elevation.
     notes: list[PayloadNote] = []
+
+    @model_validator(mode="after")
+    def check_trim_bounds(self):
+        if self.trim is not None:
+            for value in (self.trim.left, self.trim.right):
+                if value is not None and not 0 <= value <= self.length:
+                    raise ValueError("Trim must fit inside the elevation's length")
+        return self
 
     @model_validator(mode="after")
     def check_face_bounds(self):

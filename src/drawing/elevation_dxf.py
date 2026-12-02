@@ -168,17 +168,22 @@ def _add_hatch(modelspace, layer, region, solid: bool = False) -> None:
             hatch.paths.add_polyline_path(list(ring.coords)[:-1], is_closed=True, flags=16)
 
 
-def _add_face_outline(modelspace, x, length, height, hidden=None) -> None:
-    """A face's wall rectangle, or its edges as lines less any hidden side spans (CS3)."""
-    if hidden is None or not (hidden.left or hidden.right):
+def _add_face_outline(modelspace, x0, x1, height, hidden=None, *, trim_left=False, trim_right=False) -> None:
+    """A face's wall span, omitting trimmed sides (SL5.3.1) and hidden side spans (CS3)."""
+    if not (trim_left or trim_right) and (hidden is None or not (hidden.left or hidden.right)):
         modelspace.add_lwpolyline(
-            [(x, 0), (x + length, 0), (x + length, height), (x, height)],
+            [(x0, 0), (x1, 0), (x1, height), (x0, height)],
             close=True,
             dxfattribs={"layer": "WALLS"},
         )
         return
-    edges = [((x, 0), (x + length, 0)), ((x, height), (x + length, height))]
-    for edge_x, spans in ((x, hidden.left), (x + length, hidden.right)):
+    edges = [((x0, 0), (x1, 0)), ((x0, height), (x1, height))]
+    for edge_x, trimmed, spans in (
+        (x0, trim_left, hidden.left if hidden is not None else []),
+        (x1, trim_right, hidden.right if hidden is not None else []),
+    ):
+        if trimmed:
+            continue
         side = LineString([(edge_x, 0), (edge_x, height)])
         covered = unary_union([LineString([(edge_x, span.bottom), (edge_x, span.top)]) for span in spans])
         shown = side.difference(covered) if spans else side
@@ -202,19 +207,27 @@ def make_elevation_doc(
     # Dashes 1/4" and gaps 1/8" on paper at any plot scale (SPEC-43.1): DASHED is 1/2" + 1/4" at LTSCALE 1.
     doc.header["$LTSCALE"] = plot_scale / 2
     modelspace = doc.modelspace()
-    wall_outlines = [(0, elevation.length, elevation.height, elevation.hiddenEdges)] if elevation.faces is None else [
-        (face.dx, face.length, face.height, face.hiddenEdges) for face in elevation.faces
+    wall_outlines = [(0, elevation, None)] if elevation.faces is None else [
+        (face.dx, face, face.note) for face in elevation.faces
     ]
-    for x, length, height, hidden in wall_outlines:
-        _add_face_outline(modelspace, x, length, height, hidden)
-    for face in elevation.faces or []:
-        if face.note is not None:
+    for dx, face, note in wall_outlines:
+        trim_left = face.trim is not None and face.trim.left is not None
+        trim_right = face.trim is not None and face.trim.right is not None
+        x0 = dx + (face.trim.left if trim_left else 0)
+        x1 = dx + (face.trim.right if trim_right else face.length)
+        if x1 - x0 <= EPSILON:
+            continue
+        _add_face_outline(
+            modelspace, x0, x1, face.height, face.hiddenEdges,
+            trim_left=trim_left, trim_right=trim_right,
+        )
+        if note is not None:
             modelspace.add_text(
-                face.note,
+                note,
                 height=DIMSTYLE_PAPER["dimtxt"] * plot_scale,
                 dxfattribs={"layer": "DIMENSIONS", "style": TEXT_STYLE},
             ).set_placement(
-                (face.dx + face.length / 2, face.height - 0.25 * plot_scale),
+                ((x0 + x1) / 2, face.height - 0.25 * plot_scale),
                 align=TextEntityAlignment.MIDDLE_CENTER,
             )
 

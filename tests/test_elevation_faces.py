@@ -142,3 +142,65 @@ def test_single_face_hidden_edges_omit_cut_off_sides_sl5_3(hidden_edges, expecte
         for line in msp.query('LINE[layer=="WALLS"]')
     ]
     assert sorted(lines) == sorted(expected_lines)
+
+
+@pytest.mark.parametrize(
+    "patch, expected_rectangles, expected_lines, expected_notes",
+    [
+        (
+            {"trim": {"left": 20}}, [],
+            [(20, 0, 120, 0), (20, 96, 120, 96), (120, 0, 120, 96)], [],
+        ),
+        (
+            {"trim": {"left": 20, "right": 90}}, [],
+            [(20, 0, 90, 0), (20, 96, 90, 96)], [],
+        ),
+        (
+            {"faces": [
+                {**FACES[0], "key": "A", "dx": 0, "length": 26.5,
+                 "trim": {"left": 20.5}, "note": '16" back'},
+                {**FACES[2], "key": "B", "dx": 26.5, "length": 84},
+            ]},
+            [[(26.5, 0), (110.5, 0), (110.5, 96), (26.5, 96)]],
+            [(20.5, 0, 26.5, 0), (20.5, 96, 26.5, 96), (26.5, 0, 26.5, 96)],
+            [('16" back', (23.5, 90, 0))],
+        ),
+        (
+            {"faces": [{**FACES[0], "dx": 0, "length": 26.5,
+                        "trim": {"left": 26.5}, "note": '16" back'}]},
+            [], [], [],
+        ),
+    ],
+    ids=["left-trim", "both-sides-trim", "combined-face-trim", "empty-face"],
+)
+def test_trimmed_wall_outlines_and_centred_notes_sl5_3_1(
+    patch, expected_rectangles, expected_lines, expected_notes,
+):
+    """Stop wall outlines at cut-off ends and centre notes on the remaining span (SL5.3.1)."""
+    elevation = PayloadElevation.model_validate({**ELEVATION, "length": 120, **patch})
+    msp = make_elevation_doc(elevation, ROOM, 24).modelspace()
+    assert _rectangles(msp) == expected_rectangles
+    lines = [
+        (line.dxf.start.x, line.dxf.start.y, line.dxf.end.x, line.dxf.end.y)
+        for line in msp.query('LINE[layer=="WALLS"]')
+    ]
+    assert sorted(lines) == sorted(expected_lines)
+    notes = list(msp.query('TEXT[layer=="DIMENSIONS"]'))
+    assert [(note.dxf.text, tuple(note.get_placement()[1])) for note in notes] == expected_notes
+    assert all(note.get_placement()[0] == TextEntityAlignment.MIDDLE_CENTER for note in notes)
+
+
+def test_trim_requires_ordered_limits_within_owning_wall_sl5_3_1():
+    """Reject reversed trim limits and limits outside the owning face or elevation (SL5.3.1)."""
+    for trim in (
+        {"left": 20, "right": 10},
+        {"left": -1}, {"right": -1},
+        {"left": 121}, {"right": 121},
+        {"unknown": 1},
+    ):
+        with pytest.raises(ValidationError):
+            PayloadElevation.model_validate({**ELEVATION, "length": 120, "trim": trim})
+        with pytest.raises(ValidationError):
+            PayloadElevation.model_validate({
+                **ELEVATION, "faces": [{**FACES[0], "length": 120, "trim": trim}],
+            })
