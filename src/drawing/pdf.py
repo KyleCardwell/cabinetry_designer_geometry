@@ -92,10 +92,13 @@ def _add_part_number_layer(base_pdf: bytes, overlay_pdf: bytes, pages: list[int]
             resources["/XObject"] if "/XObject" in resources else {},
         )
         page[NameObject("/Resources")] = resources
-        resources["/XObject"][NameObject("/FFPartNumbers")] = writer._add_object(form)
-        contents = DecodedStreamObject()
-        contents.set_data(page.get_contents().get_data() + b"\nq /FFPartNumbers Do Q\n")
-        page[NameObject("/Contents")] = writer._add_object(contents)
+        resources["/XObject"][NameObject("/FFPartNumbers")] = writer._add_object(form.flate_encode())
+        # Append a tiny stream after the page's own (still compressed) content instead of rewriting it.
+        call = DecodedStreamObject()
+        call.set_data(b"\nq /FFPartNumbers Do Q\n")
+        existing = page.raw_get("/Contents")
+        streams = list(existing.get_object()) if isinstance(existing.get_object(), ArrayObject) else [existing]
+        page[NameObject("/Contents")] = ArrayObject([*streams, writer._add_object(call)])
     buffer = io.BytesIO()
     writer.write(buffer)
     return buffer.getvalue()
