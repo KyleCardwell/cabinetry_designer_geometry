@@ -12,8 +12,50 @@ from pypdf import PdfReader
 
 from src.drawing.bundle import draw_sheets, sheet_file_stem
 from src.drawing.models import SheetSetPayload
-from src.drawing.sheet import block_dividers, pack_blocks
+from src.drawing.sheet import BlockItem, block_dividers, pack_blocks, pack_pages, room_block_options
 from tests.test_sheet import PAYLOAD, SHEET
+
+
+def test_offers_ordered_room_row_breaks_and_sizes_sl5_2():
+    """Measure the hand-checked layouts in paper inches (SL5.2)."""
+    items = [
+        BlockItem("Plan", "plan", "Plan", (0, 0), (8, 5)),
+        BlockItem("A", "elevation", "A", (0, 0), (6, 7)),
+        BlockItem("B", "elevation", "B", (0, 0), (10, 6)),
+    ]
+    assert room_block_options(items, 1, None) == [
+        ((3,), (25, 8.625)),
+        ((1, 2), (16.5, 14.875)),
+        ((2, 1), (14.5, 15.875)),
+        ((1, 1, 1), (10, 22.125)),
+    ]
+
+
+@pytest.mark.parametrize("options, choices, placements, flags", [
+    (
+        [[(31.8, 11.8), (15.8, 20.6)], [(25.7, 11.3), (19.9, 15.2), (15.9, 18.4)]],
+        [1, 2], [(1, -17.5, 11.5), (1, -0.7, 11.5)], [],
+    ),
+    (
+        [[(20, 10), (12, 15)], [(12, 8), (8, 12)]],
+        [0, 0], [(1, -17.5, 11.5), (1, 3.5, 11.5)], [],
+    ),
+    (
+        [[(20, 12)], [(20, 12)]],
+        [0, 0], [(1, -17.5, 11.5), (2, -17.5, 11.5)], [],
+    ),
+    (
+        [[(40, 10)], [(10, 5)]],
+        [0, 0], [(1, -17.5, 11.5), (2, -17.5, 11.5)], [(0, 1, "tooBig")],
+    ),
+])
+def test_chooses_room_layouts_per_page_in_room_order_sl5_2(options, choices, placements, flags):
+    """Choose and pack the hand-checked room options (SL5.2)."""
+    actual_choices, actual_placements, actual_flags = pack_pages(options)
+    assert actual_choices == choices
+    for actual, expected in zip(actual_placements, placements, strict=True):
+        assert actual == pytest.approx(expected)
+    assert actual_flags == flags
 
 
 @pytest.mark.parametrize("sizes, expected, flags, dividers", [

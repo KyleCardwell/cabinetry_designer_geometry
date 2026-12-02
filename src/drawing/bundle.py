@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import re
+from dataclasses import replace
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from ezdxf.document import Drawing
@@ -18,8 +19,8 @@ from .models import (
 from .pdf import render_pdf
 from .plan_dxf import make_plan_doc
 from .sheet import (
-    DRAWABLE_WIDTH, BlockItem, RoomBlock, block_dividers, layout_room_block,
-    make_sheet_doc, make_sheet_page, pack_blocks, spec_box_size,
+    BlockItem, RoomBlock, block_dividers, make_sheet_doc, make_sheet_page,
+    pack_pages, room_block_options, spec_box_size,
 )
 
 
@@ -87,17 +88,22 @@ def draw_sheets(payload: dict) -> dict:
     """Pack an ordered phase of room blocks and bundle one DXF/PDF pair per page."""
     model = SheetSetPayload.model_validate(payload)
     plot_scale = model.plotScale or DEFAULT_PLOT_SCALE
-    blocks, sizes = [], []
+    blocks, options = [], []
     for index, room in enumerate(model.rooms, start=1):
         views = room_sheet_views(room.room, room.plan, room.elevations, plot_scale,
                                  prefix=f"R{index}_")
         block = RoomBlock(views, room.room.name, room.spec)
         spec_size = spec_box_size(room.spec, plot_scale) if room.spec is not None else None
-        layout = layout_room_block([item for item, _ in views], (0, 0),
-                                   DRAWABLE_WIDTH * plot_scale, plot_scale, spec_size=spec_size)
         blocks.append(block)
-        sizes.append((layout.width / plot_scale, layout.height / plot_scale))
-    placements, packed_flags = pack_blocks(sizes)
+        options.append(room_block_options([item for item, _ in views], plot_scale, spec_size))
+    choices, placements, packed_flags = pack_pages([
+        [size for _, size in room_options] for room_options in options
+    ])
+    sizes = []
+    for index, choice in enumerate(choices):
+        rows, size = options[index][choice]
+        blocks[index] = replace(blocks[index], rows=rows)
+        sizes.append(size)
     dividers = block_dividers(sizes, placements)
     page_rooms = {}
     for index, (page, left, top) in enumerate(placements):

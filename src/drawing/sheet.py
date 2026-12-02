@@ -2,6 +2,7 @@
 
 import logging
 from dataclasses import dataclass
+from itertools import product
 from math import pi, tan
 from typing import Literal
 
@@ -33,6 +34,8 @@ DRAWABLE_RIGHT = DRAWABLE_LEFT + DRAWABLE_WIDTH
 DRAWABLE_BOTTOM = DRAWABLE_TOP - DRAWABLE_HEIGHT
 BLOCK_GAP = 1
 PACK_TOLERANCE = 1e-6
+OPTION_LIMIT = 6
+PAGE_ROOM_LIMIT = 6
 
 # Room-block distances in paper inches.
 ROOM_TITLE_HEIGHT = 0.25
@@ -70,6 +73,7 @@ class RoomBlock:
     views: list[tuple[BlockItem, Drawing]]
     room_name: str
     spec: PayloadSheetSpec | None
+    rows: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -134,12 +138,49 @@ def block_dividers(
     return lines
 
 
-def layout_room_block(
-    items: list[BlockItem], top_left: tuple[float, float], max_width: float, plot_scale: float,
-    spec_size: tuple[float, float] | None = None,
-) -> BlockLayout:
-    """Wrap items in order and align each row's elevations on their model floor."""
-    block_left, block_top = top_left
+def pack_pages(
+    options: list[list[tuple[float, float]]],
+) -> tuple[list[int], list[tuple[int, float, float]], list[tuple[int, int, str]]]:
+    """Choose layouts for the longest ordered group that fits each sheet page."""
+    choices, placements, flags = [], [], []
+    index, page = 0, 1
+    while index < len(options):
+        best = None
+        for count in range(1, min(PAGE_ROOM_LIMIT, len(options) - index) + 1):
+            rooms = options[index:index + count]
+            best_key, best_fit = None, None
+            for indexes in product(*(range(len(room)) for room in rooms)):
+                sizes = [room[choice] for room, choice in zip(rooms, indexes)]
+                packed, packed_flags = pack_blocks(sizes)
+                if packed_flags or any(number != 1 for number, _, _ in packed):
+                    continue
+                used_height = DRAWABLE_TOP - min(
+                    top - height for (_, _, top), (_, height) in zip(packed, sizes)
+                )
+                key = (sum(indexes), used_height, indexes)
+                if best_key is None or key < best_key:
+                    best_key, best_fit = key, (indexes, packed)
+            if best_fit is None:
+                break
+            best = best_fit
+        if best is None:
+            choices.append(0)
+            placements.append((page, DRAWABLE_LEFT, DRAWABLE_TOP))
+            flags.append((index, page, "tooBig"))
+            index += 1
+        else:
+            indexes, packed = best
+            choices.extend(indexes)
+            placements.extend((page, left, top) for _, left, top in packed)
+            index += len(indexes)
+        page += 1
+    return choices, placements, flags
+
+
+def _greedy_room_rows(
+    items: list[BlockItem], max_width: float, plot_scale: float, block_left: float = 0,
+) -> list[list[BlockItem]]:
+    """Group views using the original full-width greedy wrap."""
     rows: list[list[BlockItem]] = []
     left = block_left
     for item in items:
@@ -149,6 +190,23 @@ def layout_room_block(
             left = block_left
         rows[-1].append(item)
         left += width + VIEW_GAP * plot_scale
+    return rows
+
+
+def layout_room_block(
+    items: list[BlockItem], top_left: tuple[float, float], max_width: float, plot_scale: float,
+    spec_size: tuple[float, float] | None = None, rows: tuple[int, ...] | None = None,
+) -> BlockLayout:
+    """Wrap or explicitly group items, aligning each row's elevations on their floor."""
+    block_left, block_top = top_left
+    if rows is None:
+        item_rows = _greedy_room_rows(items, max_width, plot_scale, block_left)
+    else:
+        item_rows = []
+        offset = 0
+        for length in rows:
+            item_rows.append(items[offset:offset + length])
+            offset += length
 
     inserts, titles = {}, []
     rightmost = block_left
@@ -156,7 +214,7 @@ def layout_room_block(
     if spec_size is not None:
         row_top -= spec_size[1] + SPEC_GAP * plot_scale
     baseline = row_top
-    for row in rows:
+    for row in item_rows:
         floor = row_top - max(
             item.high[1] - item.low[1] if item.kind == "plan" else item.high[1]
             for item in row
@@ -192,6 +250,49 @@ def layout_room_block(
     return BlockLayout(inserts, titles, width,
                        block_top - (baseline - BLOCK_BOTTOM * plot_scale),
                        spec_origin, title_anchor, title_align)
+
+
+def room_block_options(
+    items: list[BlockItem], plot_scale: float, spec_size: tuple[float, float] | None = None,
+) -> list[tuple[tuple[int, ...], tuple[float, float]]]:
+    """Keep the greedy layout first, followed by distinct fitting layout choices."""
+    max_width = DRAWABLE_WIDTH * plot_scale
+
+    def measure(rows):
+        layout = layout_room_block(items, (0, 0), max_width, plot_scale,
+                                   spec_size=spec_size, rows=rows)
+        return rows, (layout.width / plot_scale, layout.height / plot_scale)
+
+    greedy = tuple(len(row) for row in _greedy_room_rows(items, max_width, plot_scale))
+    options = [measure(greedy)]
+    if len(items) > 12 or not items:
+        return options
+    for breaks in product((False, True), repeat=len(items) - 1):
+        rows = [1]
+        for split in breaks:
+            if split:
+                rows.append(1)
+            else:
+                rows[-1] += 1
+        rows = tuple(rows)
+        if rows == greedy:
+            continue
+        option = measure(rows)
+        width, height = option[1]
+        if width > DRAWABLE_WIDTH + PACK_TOLERANCE or height > DRAWABLE_HEIGHT + PACK_TOLERANCE:
+            continue
+        if any(abs(width - w) <= PACK_TOLERANCE and abs(height - h) <= PACK_TOLERANCE
+               for _, (w, h) in options):
+            continue
+        options.append(option)
+    remaining = [
+        option for option in options[1:]
+        if not any(w <= option[1][0] and h <= option[1][1]
+                   and (w < option[1][0] or h < option[1][1])
+                   for _, (w, h) in options)
+    ]
+    remaining.sort(key=lambda option: (-option[1][0], option[1][1], option[0]))
+    return options[:1] + remaining[:OPTION_LIMIT - 1]
 
 
 def _spec_value(value: str) -> str:
@@ -591,12 +692,13 @@ def new_sheet_doc(sheet: PayloadSheet, plot_scale: float) -> Drawing:
 def draw_room_block(
     doc: Drawing, views: list[tuple[BlockItem, Drawing]], spec: PayloadSheetSpec | None,
     plot_scale: float, *, room_name: str, top_left: tuple[float, float],
+    rows: tuple[int, ...] | None = None,
 ) -> None:
     """Draw one full-size room block at its top left in model inches."""
     max_width = DRAWABLE_WIDTH * plot_scale
     spec_size = spec_box_size(spec, plot_scale) if spec is not None else None
     layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale,
-                               spec_size=spec_size)
+                               spec_size=spec_size, rows=rows)
     if layout.width > max_width or layout.height > DRAWABLE_HEIGHT * plot_scale:
         logger.warning("Sheet room block %s exceeds the drawable area; keeping it full size", room_name)
     for item, view in views:
@@ -637,7 +739,7 @@ def make_sheet_page(
     doc = new_sheet_doc(sheet, plot_scale)
     for block, top_left in blocks:
         draw_room_block(doc, block.views, block.spec, plot_scale, room_name=block.room_name,
-                        top_left=tuple(value * plot_scale for value in top_left))
+                        top_left=tuple(value * plot_scale for value in top_left), rows=block.rows)
     for start, end in dividers:
         doc.modelspace().add_line(
             tuple(value * plot_scale for value in start),
