@@ -394,6 +394,9 @@ class PayloadElevation(BaseModel):
     length: float = Field(gt=0)
     height: float = Field(gt=0)
     faces: list[PayloadFace] | None = None
+    hiddenEdges: PayloadHiddenEdges | None = None
+    """Side-edge spans of the wall outline left undrawn when faces is absent (SL5.3 cut-off ends)."""
+
     parts: list[PayloadPart] = []
     dimensions: list[PayloadDimension] = []
     marks: list[PayloadMark] = []

@@ -110,3 +110,35 @@ def test_hidden_edge_span_must_run_upward():
     faces[1]["hiddenEdges"] = {"left": [{"bottom": 96, "top": 84}]}
     with pytest.raises(ValidationError):
         PayloadElevation.model_validate({**ELEVATION, "faces": faces})
+
+
+@pytest.mark.parametrize(
+    "hidden_edges, expected_rectangles, expected_lines",
+    [
+        (None, [[(0, 0), (120, 0), (120, 96), (0, 96)]], []),
+        (
+            {"left": [{"bottom": 0, "top": 96}]},
+            [],
+            [(0, 0, 120, 0), (0, 96, 120, 96), (120, 0, 120, 96)],
+        ),
+        (
+            {"left": [{"bottom": 0, "top": 96}], "right": [{"bottom": 0, "top": 96}]},
+            [],
+            [(0, 0, 120, 0), (0, 96, 120, 96)],
+        ),
+    ],
+    ids=["no-hidden-edges", "left-hidden", "both-sides-hidden"],
+)
+def test_single_face_hidden_edges_omit_cut_off_sides_sl5_3(hidden_edges, expected_rectangles, expected_lines):
+    """Leave full-height cut-off sides out of a single-face wall outline (SL5.3)."""
+    payload = {**ELEVATION, "length": 120}
+    if hidden_edges is not None:
+        payload["hiddenEdges"] = hidden_edges
+    elevation = PayloadElevation.model_validate(payload)
+    msp = make_elevation_doc(elevation, ROOM).modelspace()
+    assert _rectangles(msp) == expected_rectangles
+    lines = [
+        (line.dxf.start.x, line.dxf.start.y, line.dxf.end.x, line.dxf.end.y)
+        for line in msp.query('LINE[layer=="WALLS"]')
+    ]
+    assert sorted(lines) == sorted(expected_lines)

@@ -202,7 +202,7 @@ def make_elevation_doc(
     # Dashes 1/4" and gaps 1/8" on paper at any plot scale (SPEC-43.1): DASHED is 1/2" + 1/4" at LTSCALE 1.
     doc.header["$LTSCALE"] = plot_scale / 2
     modelspace = doc.modelspace()
-    wall_outlines = [(0, elevation.length, elevation.height, None)] if elevation.faces is None else [
+    wall_outlines = [(0, elevation.length, elevation.height, elevation.hiddenEdges)] if elevation.faces is None else [
         (face.dx, face.length, face.height, face.hiddenEdges) for face in elevation.faces
     ]
     for x, length, height, hidden in wall_outlines:
