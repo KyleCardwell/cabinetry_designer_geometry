@@ -13,7 +13,7 @@ from matplotlib.backends.backend_pdf import PdfPages
 from pydantic import ValidationError
 from pypdf import PdfReader
 
-from src.drawing.bundle import draw
+from src.drawing.bundle import draw, room_sheet_views
 from src.drawing.models import DrawingPayload, PayloadSheet
 from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
@@ -59,7 +59,8 @@ def test_lines_up_projection_pairs_with_above_or_side_specs_sl5_7(cases):
         options = room_block_options(items, 1, (5.5, 2))
         pairs = [option for option in options if option[0].pair is not None]
         assert len(pairs) == 2
-        assert options[:2] == sorted(pairs, key=lambda option: (option[1][1], option[1][0]))
+        assert options[:2] == pairs
+        assert [option[0].spec for option in pairs] == ["above", "side"]
         assert (Arrangement(pair=1, spec=spec), size) in pairs
 
 
@@ -71,6 +72,23 @@ def test_bundle_lines_up_plan_and_elevation_inserts_sl5_7():
         doc = ezdxf.read(io.StringIO(archive.read("sheet-1.dxf").decode("utf-8")))
     inserts = {entity.dxf.name: entity.dxf.insert for entity in doc.modelspace().query("INSERT")}
     assert inserts["VIEW_PLAN"].x + 12.5 == pytest.approx(inserts["VIEW_A"].x)
+
+
+@pytest.mark.parametrize("count, markers", [(1, False), (2, True)])
+def test_sheet_plan_drops_elevation_marker_when_room_has_one_elevation_sl5_7_1(count, markers):
+    """A lone elevation's plan marker relates to nothing else on the sheet (SL5.7.1)."""
+    plan = {**PLAN, "marks": [
+        {"kind": "elevation", "at": [18, 12], "text": "A", "direction": [0, -1]},
+        {"kind": "label", "at": [18, -30], "text": "W1"},
+    ]}
+    elevations = [{**ELEVATIONS["elevations"][0], "letter": chr(65 + index),
+                   "title": f"Elevation {chr(65 + index)}"} for index in range(count)]
+    model = DrawingPayload.model_validate({**PAYLOAD, "plan": plan, "elevations": elevations})
+    views = room_sheet_views(model.room, model.plan, model.elevations, 24)
+    plan_doc = next(view for item, view in views if item.kind == "plan")
+    assert bool(plan_doc.modelspace().query('*[layer=="MARKERS"]')) is markers
+    assert "W1" in [entity.dxf.text for entity in plan_doc.modelspace().query("TEXT")]
+    assert model.plan.marks[0].kind == "elevation"
 
 
 @pytest.mark.parametrize("case", ["border", "scale", "revisions", "newest revisions"])

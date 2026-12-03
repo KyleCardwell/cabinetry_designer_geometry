@@ -31,6 +31,9 @@ def room_sheet_views(
     """Build title-free room views and measure their extents without frame padding."""
     sheet_views = []
     if plan is not None:
+        if len(elevations) == 1:  # one elevation: its plan marker says nothing (SL5.7.1)
+            plan = plan.model_copy(update={"marks": [
+                mark for mark in plan.marks if mark.kind != "elevation"]})
         sheet_views.append((f"{prefix}VIEW_PLAN", "plan", "Plan",
                             make_plan_doc(plan, room, plot_scale, titles=False), None))
     for elevation in elevations:

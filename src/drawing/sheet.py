@@ -458,7 +458,7 @@ def layout_room_block(
 def room_block_options(
     items: list[BlockItem], plot_scale: float, spec_size: tuple[float, float] | None = None,
 ) -> list[tuple[Arrangement, tuple[float, float]]]:
-    """Prefer fitting projection pairs, then greedy and distinct plain/tucked arrangements."""
+    """Prefer fitting projection pairs (spec above, then beside), then greedy and plain/tucked arrangements."""
     max_width = DRAWABLE_WIDTH * plot_scale
 
     def measure(arrangement):
@@ -475,7 +475,6 @@ def room_block_options(
             width, height = option[1]
             if width <= DRAWABLE_WIDTH + PACK_TOLERANCE and height <= DRAWABLE_HEIGHT + PACK_TOLERANCE:
                 pairs.append(option)
-        pairs.sort(key=lambda option: (option[1][1], option[1][0]))
 
     greedy = _greedy_room_rows(items, max_width, plot_scale)
     arrangements = [Arrangement(greedy)]
