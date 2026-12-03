@@ -129,17 +129,20 @@ def test_title_text_squeezes_to_the_slot_with_a_half_width_minimum_sl1():
     sheet = PayloadSheet(**{**SHEET, "jobTitle": "TINGEY RESIDENCE ADDITION", "jobAddress": "W" * 120, "page": "1"})
     doc = make_sheet_doc([], sheet, 24)
     texts = {e.dxf.text: e for e in doc.modelspace().query('TEXT[layer=="TITLE"]')}
-    for text, height, slot in [
-        (sheet.jobTitle, .35, 5.5), (sheet.jobAddress, .1875, 5.5), ("1", .3, 1.5),
-        ("REVISIONS", .3, 1.5), ("JOB NAME", .3, 5.5),
-        ("DATE", .3, 1.5), ("SCALE", .3, 1.5), ("PAGE NO.", .3, 1.5),
-        ("4311 WEST 8480 SOUTH, WEST JORDAN, UT 84088", .2, 6.5),
-        ("PHONE (801) 280-5005     FAX (801) 280-5353", .2, 6.5),
+    # SL7.1: smaller job/date/scale/page text; job title in the title font.
+    for text, height, slot, font, style in [
+        (sheet.jobTitle, .3125, 5.25, TITLE_FONT, TITLE_STYLE),
+        (sheet.jobAddress, .1875, 5.5, TEXT_FONT, TEXT_STYLE), ("1", .25, 1.5, TEXT_FONT, TEXT_STYLE),
+        ("REVISIONS", .3, 1.5, TEXT_FONT, TEXT_STYLE), ("JOB NAME", .25, 5.5, TEXT_FONT, TEXT_STYLE),
+        ("DATE", .2, 1.5, TEXT_FONT, TEXT_STYLE), ("SCALE", .2, 1.5, TEXT_FONT, TEXT_STYLE),
+        ("PAGE NO.", .2, 1.5, TEXT_FONT, TEXT_STYLE),
+        ("4311 WEST 8480 SOUTH, WEST JORDAN, UT 84088", .2, 6.5, TEXT_FONT, TEXT_STYLE),
+        ("PHONE (801) 280-5005     FAX (801) 280-5353", .2, 6.5, TEXT_FONT, TEXT_STYLE),
     ]:
-        measured = fonts.make_font(TEXT_FONT, height).text_width(text)
+        measured = fonts.make_font(font, height).text_width(text)
         assert texts[text].dxf.width == pytest.approx(max(.5, min(1, slot / measured)))
-        assert texts[text].dxf.height == height * 24
-        assert texts[text].dxf.style == TEXT_STYLE
+        assert texts[text].dxf.height == pytest.approx(height * 24)
+        assert texts[text].dxf.style == style
     assert .5 < texts[sheet.jobTitle].dxf.width < 1
     assert texts[sheet.jobAddress].dxf.width == .5
     assert texts["1"].dxf.width == 1
@@ -284,7 +287,7 @@ def test_sheet_bundle_draws_underlined_room_and_view_titles_sl3():
         doc = ezdxf.read(io.StringIO(archive.read("sheet-1.dxf").decode("utf-8")))
     titles = list(doc.modelspace().query('TEXT[layer=="TITLE"]'))
     titles = [entity for entity in titles if entity.dxf.style == TITLE_STYLE]
-    assert [entity.dxf.text for entity in titles] == [PAYLOAD["room"]["name"]]
+    assert [entity.dxf.text for entity in titles] == [PAYLOAD["room"]["name"].upper()]  # SL7.1 caps
     underlines = list(doc.modelspace().query('LINE[layer=="TITLE"]'))
     assert len(underlines) == len(titles) == 1
     for index, (title, line) in enumerate(zip(titles, underlines)):
@@ -421,7 +424,7 @@ def test_spec_box_draws_shop_outline_fill_ins_and_visible_sections_sl4_1(spec):
         assert align == (TextEntityAlignment.CENTER if index >= 3 else TextEntityAlignment.LEFT)
         assert tuple(anchor) == pytest.approx((left + x * 24, top - down * 24, 0))
         assert entity.dxf.height == .1875 * 24
-    title = next(e for e in doc.modelspace().query('TEXT[layer=="TITLE"]') if e.dxf.text == "Kitchen")
+    title = next(e for e in doc.modelspace().query('TEXT[layer=="TITLE"]') if e.dxf.text == "KITCHEN")  # SL7.1 caps
     align, anchor, _ = title.get_placement()
     assert align == TextEntityAlignment.CENTER
     assert tuple(anchor) == pytest.approx((left + width / 2, 270, 0))

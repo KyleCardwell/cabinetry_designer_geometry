@@ -960,15 +960,15 @@ def sheet_scale_label(plot_scale: float) -> str:
 
 
 def _title_text(doc, text, anchor, height, plot_scale, *, slot, rotation=0,
-                align=TextEntityAlignment.CENTER):
+                align=TextEntityAlignment.CENTER, title_font=False):
     if not text:
         return
     width = 1.0
-    measured = fonts.make_font(TEXT_FONT, height).text_width(text)
+    measured = fonts.make_font(TITLE_FONT if title_font else TEXT_FONT, height).text_width(text)
     if measured > slot:
         width = max(0.5, slot / measured)
     entity = doc.modelspace().add_text(text, dxfattribs={
-        "layer": "TITLE", "style": TEXT_STYLE, "height": height * plot_scale,
+        "layer": "TITLE", "style": TITLE_STYLE if title_font else TEXT_STYLE, "height": height * plot_scale,
         "rotation": rotation, "width": width,
     })
     entity.set_placement(tuple(value * plot_scale for value in anchor), align=align)
@@ -985,20 +985,22 @@ def _draw_template(doc: Drawing, sheet: PayloadSheet, plot_scale: float) -> None
 
     for text, anchor, height, rotation, slot in (
         ("REVISIONS", (16.6875, 11.25), .3, 0, 1.5),
-        ("JOB NAME", (16.125, -6.4375), .3, 90, 5.5),
-        ("DATE", (16.6875, -9.5625), .3, 0, 1.5),
-        ("SCALE", (16.6875, -10.3125), .3, 0, 1.5),
-        ("PAGE NO.", (16.6875, -11.0625), .3, 0, 1.5),
+        ("JOB NAME", (16.25, -6.4375), .25, 90, 5.5),
+        ("DATE", (16.6875, -9.5625), .2, 0, 1.5),
+        ("SCALE", (16.6875, -10.3125), .2, 0, 1.5),
+        ("PAGE NO.", (16.6875, -11.0625), .2, 0, 1.5),
         ("4311 WEST 8480 SOUTH, WEST JORDAN, UT 84088", (17.227, 0), .2, 90, 6.5),
         ("PHONE (801) 280-5005     FAX (801) 280-5353", (17.468, 0), .2, 90, 6.5),
     ):
         _title_text(doc, text, anchor, height, plot_scale, rotation=rotation, slot=slot)
-    for text, x, height in ((sheet.jobTitle, 16.5625, .35), (sheet.jobAddress, 17.023, .1875)):
-        _title_text(doc, text, (x, -6.4375), height, plot_scale, rotation=90,
-                    align=TextEntityAlignment.TOP_CENTER, slot=5.5)
-    for text, y in ((sheet.date, -9.929), (sheet_scale_label(plot_scale), -10.683),
-                    (sheet.page, -11.437)):
-        _title_text(doc, text, (16.6875, y), .3, plot_scale, slot=1.5)
+    # SL7.1: job title in the title font, in caps; row text sized to stay inside its box.
+    _title_text(doc, sheet.jobTitle.upper(), (16.5, -6.4375), .3125, plot_scale, rotation=90,
+                align=TextEntityAlignment.TOP_CENTER, slot=5.25, title_font=True)
+    _title_text(doc, sheet.jobAddress, (16.9375, -6.4375), .1875, plot_scale, rotation=90,
+                align=TextEntityAlignment.TOP_CENTER, slot=5.5)
+    for text, y in ((sheet.date, -9.9375), (sheet_scale_label(plot_scale), -10.6875),
+                    (sheet.page, -11.4375)):
+        _title_text(doc, text, (16.6875, y), .25, plot_scale, slot=1.5)
     for n, text in enumerate(sheet.revisions[-20:]):
         _title_text(doc, text, (16.6875, 10.875 - .375 * n), .3, plot_scale, slot=1.5)
 
@@ -1045,7 +1047,7 @@ def draw_room_block(
         loader.execute()
         doc.modelspace().add_blockref(item.name, layout.inserts[item.name])
     _room_block_title(
-        doc, room_name, layout.title_anchor,
+        doc, room_name.upper(), layout.title_anchor,
         ROOM_TITLE_HEIGHT, plot_scale, align=layout.title_align,
     )
     if spec is not None:
