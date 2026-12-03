@@ -203,8 +203,9 @@ def test_names_pages_with_sanitized_job_and_ordered_full_room_names_sl5():
         assert sheet_file_stem(job, page, rooms) == expected
 
 
-def test_bundles_ordered_rooms_on_numbered_pages_and_validates_payload_shape_sl5():
-    """Bundle full-size room views, page metadata and strict sheet inputs (SL5)."""
+@pytest.fixture
+def sheet_set_payload():
+    """The two small rooms used by the sheet bundle anchors."""
     rooms = [
         {
             "room": {"id": name.lower(), "name": name, "revision": "IGNORED ROOM REVISION"},
@@ -213,7 +214,13 @@ def test_bundles_ordered_rooms_on_numbered_pages_and_validates_payload_shape_sl5
         for name in ("Pantry", "Laundry")
     ]
     title = {key: value for key, value in SHEET.items() if key != "page"}
-    payload = {"payloadVersion": 1, "units": "in", "sheet": {**title, "jobName": "Tingey"}, "rooms": rooms}
+    return {"payloadVersion": 1, "units": "in", "sheet": {**title, "jobName": "Tingey"}, "rooms": rooms}
+
+
+def test_bundles_ordered_rooms_on_numbered_pages_and_validates_payload_shape_sl5(sheet_set_payload):
+    """Bundle full-size room views, page metadata and strict sheet inputs (SL5)."""
+    payload = sheet_set_payload
+    rooms = payload["rooms"]
     result = draw_sheets(payload)
     stem = "Tingey_1_Pantry-Laundry"
     assert result["payloadVersion"] == 1
@@ -250,6 +257,123 @@ def test_bundles_ordered_rooms_on_numbered_pages_and_validates_payload_shape_sl5
     ]:
         with pytest.raises(ValidationError):
             SheetSetPayload.model_validate(invalid)
+
+
+@pytest.mark.parametrize("cases", [[
+    (None, None, ["pantry", "laundry"], {},
+     [{"page": 1, "roomIds": ["pantry", "laundry"]}], "Tingey_1_Pantry-Laundry", []),
+    ([{"page": 1, "roomIds": ["pantry"]}, {"page": 2, "roomIds": ["laundry"]}],
+     [2], ["laundry"], {"2": ["KC 12/1/26", "DRAFT"]},
+     [{"page": 1, "roomIds": ["pantry"]}, {"page": 2, "roomIds": ["laundry"]}],
+     "Tingey_2_Laundry", []),
+    ([{"page": 1, "roomIds": ["pantry"]}, {"page": 2, "roomIds": []}],
+     None, ["pantry"], {}, [{"page": 1, "roomIds": ["pantry"]}, {"page": 2, "roomIds": []}],
+     "Tingey_1_Pantry", [{"roomId": None, "page": 2, "kind": "emptyPage"}]),
+]])
+def test_prints_saved_page_numbers_and_revisions_and_returns_all_pages_sl6_2(sheet_set_payload, cases):
+    """Check the saved-page bundle anchors together (SL6.2)."""
+    for saved, requested, sent, revisions, expected, stem, flags in cases:
+        assignment = None if saved is None else {"format": 1, "pages": saved}
+        result = draw_sheets({
+            **sheet_set_payload, "assignment": assignment, "printPages": requested,
+            "rooms": [room for room in sheet_set_payload["rooms"] if room["room"]["id"] in sent],
+            "pageRevisions": revisions,
+        })
+        assert result["files"] == [f"{stem}.dxf", f"{stem}.pdf", "sheets.json"]
+        assert result["assignment"] == {"format": 1, "pages": expected}
+        if assignment is not None:
+            assert result["assignment"] == assignment
+        printed = next(page for page in expected if page["roomIds"] == sent)
+        assert result["pages"] == [{**printed, "file": stem}]
+        assert result["flags"] == flags
+        with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
+            assert json.loads(archive.read("sheets.json")) == {"pages": result["pages"], "flags": flags}
+            doc = ezdxf.read(io.StringIO(archive.read(f"{stem}.dxf").decode()))
+        text = [entity.dxf.text for entity in doc.modelspace().query('TEXT[layer=="TITLE"]')]
+        assert str(printed["page"]) in text
+        assert all(line in text for line in revisions.get(str(printed["page"]), []))
+
+
+@pytest.mark.parametrize("cases", [[
+    ({"pages": [{"page": 1, "roomIds": ["pantry", "laundry"]}]}, [], ["pantry"],
+     "all its rooms sent or none"),
+    (None, [1], ["pantry", "laundry"], "printPages requires assignment"),
+    ({"pages": [{"page": 1, "roomIds": ["pantry"]}, {"page": 2, "roomIds": ["laundry"]}]},
+     [2], ["pantry"], "page to be printed must have its rooms sent"),
+    ({"pages": [{"page": 1, "roomIds": ["pantry"]}, {"page": 2, "roomIds": ["unsent"]}]},
+     [1], ["pantry", "laundry"], "new rooms require the highest page"),
+]])
+def test_rejects_partial_saved_pages_and_unavailable_prints_or_new_room_targets_sl6_2(
+    sheet_set_payload, cases,
+):
+    """Reject one payload for each saved-page availability rule (SL6.2)."""
+    for saved, requested, sent, message in cases:
+        with pytest.raises(ValidationError, match=message):
+            SheetSetPayload.model_validate({
+                **sheet_set_payload,
+                "assignment": None if saved is None else {"format": 1, **saved},
+                "printPages": requested,
+                "rooms": [room for room in sheet_set_payload["rooms"] if room["room"]["id"] in sent],
+            })
+    for invalid in [
+        {"rooms": [sheet_set_payload["rooms"][0]] * 2},
+        {"assignment": {"format": 1, "pages": [
+            {"page": 1, "roomIds": ["pantry", "pantry"]}]}},
+        *({"assignment": {"format": 1, "pages": [
+            {"page": number, "roomIds": []} for number in numbers]}}
+          for numbers in ([0], [2, 1], [1, 1])),
+        {"assignment": {"format": 1, "pages": [], "unknown": True}},
+        {"assignment": {"format": 1, "pages": [{"page": 1, "roomIds": [], "unknown": True}]}},
+        {"assignment": {"format": 1, "pages": []}, "printPages": [1]},
+        {"pageRevisions": {"1": ["line"] * 51}},
+        {"pageRevisions": {"1": ["x" * 81]}},
+    ]:
+        with pytest.raises(ValidationError):
+            SheetSetPayload.model_validate({**sheet_set_payload, **invalid})
+
+
+def test_prints_pages_affected_by_moves_and_uses_saved_room_order_sl6_2(sheet_set_payload):
+    """Include moved pages, omit measurement-only pages and arrange saved order (SL6.2)."""
+    pantry, laundry = sheet_set_payload["rooms"]
+    measured = {**pantry, "room": {"id": "measured", "name": "Measured"}}
+    result = draw_sheets({
+        **sheet_set_payload, "plotScale": 8,
+        "sheet": {**sheet_set_payload["sheet"], "revisions": ["SHARED REVISION"]},
+        "pageRevisions": {"1": []},
+        "rooms": [{**pantry, "changed": True}, laundry, measured],
+        "assignment": {"format": 1, "pages": [
+            {"page": 1, "roomIds": ["pantry", "laundry"]},
+            {"page": 3, "roomIds": ["measured"]},
+        ]}, "printPages": [],
+    })
+    assert result["assignment"]["pages"] == [
+        {"page": 1, "roomIds": ["laundry"]}, {"page": 3, "roomIds": ["measured"]},
+        {"page": 4, "roomIds": ["pantry"]},
+    ]
+    assert [page["page"] for page in result["pages"]] == [1, 4]
+    assert [flag for flag in result["flags"] if flag["roomId"] == "pantry"] == [
+        {"kind": "moved", "roomId": "pantry", "page": 4, "from": 1},
+    ]
+    with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
+        for page in result["pages"]:
+            doc = ezdxf.read(io.StringIO(archive.read(f'{page["file"]}.dxf').decode()))
+            text = [entity.dxf.text for entity in doc.modelspace().query('TEXT[layer=="TITLE"]')]
+            assert ("SHARED REVISION" in text) == (page["page"] == 4)
+    for assignment in (None, {"format": 1, "pages": [{"page": 1, "roomIds": ["laundry", "pantry"]}]}):
+        result = draw_sheets({
+            **sheet_set_payload, "assignment": assignment, "pageRevisions": {"1": ["PAGE REVISION"]},
+        })
+        expected = ["pantry", "laundry"] if assignment is None else ["laundry", "pantry"]
+        assert result["pages"][0]["roomIds"] == expected
+        stem = result["pages"][0]["file"]
+        with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
+            doc = ezdxf.read(io.StringIO(archive.read(f"{stem}.dxf").decode()))
+        assert len(doc.modelspace().query('LINE[layer=="DIVIDER"]')) == 1
+        assert "PAGE REVISION" in [entity.dxf.text for entity in doc.modelspace().query('TEXT[layer=="TITLE"]')]
+        prefixes = ["R1", "R2"] if assignment is None else ["R2", "R1"]
+        assert [insert.dxf.name for insert in doc.modelspace().query("INSERT")] == [
+            f"{prefix}_VIEW_{view}" for prefix in prefixes for view in ("PLAN", "A")
+        ]
 
 
 def test_offers_greedy_and_tail_filled_arrangements_without_specs_sl5_6():

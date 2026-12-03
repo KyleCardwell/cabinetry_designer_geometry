@@ -679,7 +679,7 @@ class PayloadSheetSetTitle(BaseModel):
 
 
 class PayloadSheetRoom(BaseModel):
-    """One ordered room's views and optional specification box in a sheet set (SL5)."""
+    """One room's views, spec and whether it changed since last sent (SL6.2)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -687,10 +687,43 @@ class PayloadSheetRoom(BaseModel):
     plan: PayloadPlan | None = None
     elevations: list[PayloadElevation]
     spec: PayloadSheetSpec | None = None
+    changed: bool = False
+
+
+class PayloadSheetAssignmentPage(BaseModel):
+    """A saved positive page number and its ordered room IDs, possibly empty (SL6.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    page: int = Field(gt=0)
+    roomIds: list[str]
+
+
+class PayloadSheetAssignment(BaseModel):
+    """Versioned saved pages, ascending with gaps allowed and unique rooms (SL6.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal[1]
+    pages: list[PayloadSheetAssignmentPage]
+
+    @model_validator(mode="after")
+    def check_pages(self):
+        numbers = [page.page for page in self.pages]
+        if any(left >= right for left, right in zip(numbers, numbers[1:])):
+            raise ValueError("assignment page numbers must be positive and ascending")
+        room_ids = [room_id for page in self.pages for room_id in page.roomIds]
+        if len(set(room_ids)) != len(room_ids):
+            raise ValueError("a room must not be listed twice in assignment")
+        return self
 
 
 class SheetSetPayload(BaseModel):
-    """A phase of 1–40 rooms packed in order onto numbered Arch D pages (SL5)."""
+    """Sent rooms packed fresh or placed on a saved assignment (SL6.2).
+
+    Null printPages selects all occupied pages; pageRevisions overrides the
+    shared revision lines per page. Unsent saved pages stay in the assignment.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -700,6 +733,36 @@ class SheetSetPayload(BaseModel):
     paperSize: Literal["archD"] | None = None
     sheet: PayloadSheetSetTitle
     rooms: list[PayloadSheetRoom] = Field(min_length=1, max_length=40)
+    assignment: PayloadSheetAssignment | None = None
+    printPages: list[int] | None = None
+    pageRevisions: dict[str, Annotated[
+        list[Annotated[str, Field(max_length=80)]], Field(max_length=50),
+    ]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_assignment(self):
+        sent = {room.room.id for room in self.rooms}
+        if len(sent) != len(self.rooms):
+            raise ValueError("room ids in rooms must not repeat")
+        if self.assignment is None:
+            if self.printPages is not None:
+                raise ValueError("printPages requires assignment")
+            return self
+
+        pages = {page.page: set(page.roomIds) for page in self.assignment.pages}
+        for room_ids in pages.values():
+            if room_ids & sent and not room_ids <= sent:
+                raise ValueError("a saved page must have all its rooms sent or none")
+        requested = (set(self.printPages) if self.printPages is not None
+                     else {page for page, room_ids in pages.items() if room_ids})
+        if not requested <= pages.keys():
+            raise ValueError("printPages must name pages in assignment")
+        if any(not pages[page] <= sent for page in requested):
+            raise ValueError("a page to be printed must have its rooms sent")
+        assigned = {room_id for room_ids in pages.values() for room_id in room_ids}
+        if sent - assigned and pages and not pages[max(pages)] <= sent:
+            raise ValueError("new rooms require the highest page's rooms to be sent")
+        return self
 
 
 class DrawingPayload(BaseModel):

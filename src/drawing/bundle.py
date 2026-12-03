@@ -20,7 +20,7 @@ from .pdf import render_pdf
 from .plan_dxf import make_plan_doc
 from .sheet import (
     BlockItem, RoomBlock, block_dividers, make_sheet_doc, make_sheet_page,
-    pack_pages, room_block_options, spec_box_size, view_cells,
+    keep_pages, pack_pages, room_block_options, spec_box_size, view_cells,
 )
 
 
@@ -98,7 +98,7 @@ def sheet_file_stem(job_name: str, page: int, room_names: list[str]) -> str:
 
 
 def draw_sheets(payload: dict) -> dict:
-    """Pack an ordered phase of room blocks and bundle one DXF/PDF pair per page."""
+    """Place room blocks and bundle the requested and changed occupied pages."""
     model = SheetSetPayload.model_validate(payload)
     plot_scale = model.plotScale or DEFAULT_PLOT_SCALE
     blocks, options = [], []
@@ -109,34 +109,58 @@ def draw_sheets(payload: dict) -> dict:
         spec_size = spec_box_size(room.spec, plot_scale) if room.spec is not None else None
         blocks.append(block)
         options.append(room_block_options([item for item, _ in views], plot_scale, spec_size))
-    choices, placements, packed_flags = pack_pages([
-        [size for _, size in room_options] for room_options in options
-    ])
-    sizes = []
-    for index, choice in enumerate(choices):
-        arrangement, size = options[index][choice]
-        blocks[index] = replace(blocks[index], arrangement=arrangement)
-        sizes.append(size)
-    dividers = block_dividers(sizes, placements)
-    page_rooms = {}
-    for index, (page, left, top) in enumerate(placements):
-        page_rooms.setdefault(page, []).append((index, (left, top)))
+    room_sizes = [[size for _, size in room_options] for room_options in options]
+    if model.assignment is not None:
+        assigned_pages, placed, flags, changed_pages = keep_pages(
+            [(page.page, page.roomIds) for page in model.assignment.pages],
+            [(room.room.id, sizes, room.changed) for room, sizes in zip(model.rooms, room_sizes)],
+        )
+    else:
+        choices, placements, packed_flags = pack_pages(room_sizes)
+        page_rooms = {}
+        placed = {}
+        for room, choice, (page, left, top) in zip(model.rooms, choices, placements):
+            page_rooms.setdefault(page, []).append(room.room.id)
+            placed[room.room.id] = (choice, page, left, top)
+        assigned_pages = list(page_rooms.items())
+        flags = [{"roomId": model.rooms[index].room.id, "page": page, "kind": kind}
+                 for index, page, kind in packed_flags]
+        changed_pages = set()
+    print_pages = (set(model.printPages) if model.printPages is not None
+                   else {page for page, room_ids in assigned_pages if room_ids})
+    print_pages.update(changed_pages)
+    indexes = {room.room.id: index for index, room in enumerate(model.rooms)}
 
     files, pages = [], []
-    for page, entries in page_rooms.items():
+    for page, room_ids in assigned_pages:
+        if page not in print_pages or not room_ids:
+            continue
+        entries, sizes, placements = [], [], []
+        for room_id in room_ids:
+            index = indexes[room_id]
+            choice, _, left, top = placed[room_id]
+            arrangement, size = options[index][choice]
+            blocks[index] = replace(blocks[index], arrangement=arrangement)
+            entries.append((index, (left, top)))
+            sizes.append(size)
+            placements.append((page, left, top))
+        dividers = block_dividers(sizes, placements)
         rooms = [model.rooms[index].room for index, _ in entries]
         stem = sheet_file_stem(model.sheet.jobName, page, [room.name for room in rooms])
-        title = PayloadSheet(**model.sheet.model_dump(exclude={"jobName"}), page=str(page))
+        title_values = model.sheet.model_dump(exclude={"jobName"})
+        title_values["revisions"] = model.pageRevisions.get(str(page), model.sheet.revisions)
+        title = PayloadSheet(**title_values, page=str(page))
         doc = make_sheet_page([(blocks[index], top_left) for index, top_left in entries],
                               title, plot_scale, dividers=dividers[page])
         files.append((f"{stem}.dxf", doc_to_bytes(doc)))
         files.append((f"{stem}.pdf", render_pdf([doc], "archD", plot_scale, sheet=True)))
         pages.append({"page": page, "roomIds": [room.id for room in rooms], "file": stem})
-    flags = [{"roomId": model.rooms[index].room.id, "page": page, "kind": kind}
-             for index, page, kind in packed_flags]
     files.append(("sheets.json", json.dumps({"pages": pages, "flags": flags}, indent=2)))
     result = _drawing_bundle(model, files)
-    result.update(pages=pages, flags=flags)
+    result.update(pages=pages, flags=flags, assignment={
+        "format": 1,
+        "pages": [{"page": page, "roomIds": room_ids} for page, room_ids in assigned_pages],
+    })
     return result
 
 
