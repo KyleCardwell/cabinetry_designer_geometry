@@ -688,6 +688,7 @@ class PayloadSheetRoom(BaseModel):
     elevations: list[PayloadElevation]
     spec: PayloadSheetSpec | None = None
     changed: bool = False
+    movedIn: bool = False  # put on its saved page by "Move to page"; leaves first if it doesn't fit (SL6.2.1)
 
 
 class PayloadSheetAssignmentPage(BaseModel):

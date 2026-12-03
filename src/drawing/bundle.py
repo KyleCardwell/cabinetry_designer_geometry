@@ -113,7 +113,8 @@ def draw_sheets(payload: dict) -> dict:
     if model.assignment is not None:
         assigned_pages, placed, flags, changed_pages = keep_pages(
             [(page.page, page.roomIds) for page in model.assignment.pages],
-            [(room.room.id, sizes, room.changed) for room, sizes in zip(model.rooms, room_sizes)],
+            [(room.room.id, sizes, room.changed, room.movedIn)
+             for room, sizes in zip(model.rooms, room_sizes)],
         )
     else:
         choices, placements, packed_flags = pack_pages(room_sizes)

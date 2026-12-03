@@ -132,12 +132,26 @@ def test_chooses_room_layouts_per_page_in_room_order_sl5_2(options, choices, pla
         [(1, ["X"]), (2, ["B", "N"])], [], {2},
         {"B": (0, 2, -17.5, 11.5), "N": (0, 2, -1.5, 11.5)},
     ),
+    (
+        [(1, ["A", "M"])], [("A", "H", True), ("M", "H", False, True)],
+        [(1, ["A"]), (2, ["M"])],
+        [{"kind": "moved", "roomId": "M", "page": 2, "from": 1}], {1, 2},
+        {"A": (0, 1, -17.5, 11.5), "M": (0, 2, -17.5, 11.5)},
+    ),
+    (
+        [(1, ["A", "M"])], [("A", "S", True), ("M", "S", False, True)],
+        [(1, ["A", "M"])], [], set(),
+        {"A": (0, 1, -17.5, 11.5), "M": (0, 1, -1.5, 11.5)},
+    ),
 ]])
 def test_keeps_saved_pages_and_moves_overflow_in_room_order_sl6_2(cases):
-    """Place the hand-checked saved assignments and report page changes (SL6.2)."""
+    """Place the hand-checked saved assignments and report page changes (SL6.2, SL6.2.1)."""
     sizes = {"S": (15, 10), "H": (30, 12), "T": (30, 24)}
     for saved, sent, pages, flags, changed_pages, placements in cases:
-        assert keep_pages(saved, [(room_id, [sizes[size]], changed) for room_id, size, changed in sent]) == (
+        assert keep_pages(saved, [
+            (room_id, [sizes[size]], changed, moved_in)
+            for room_id, size, changed, moved_in in (((*room, False))[:4] for room in sent)
+        ]) == (
             pages, placements, flags, changed_pages,
         )
 

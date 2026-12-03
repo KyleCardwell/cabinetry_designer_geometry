@@ -218,19 +218,23 @@ def pack_pages(
 
 def keep_pages(
     saved: list[tuple[int, list[str]]],
-    sent: list[tuple[str, list[tuple[float, float]], bool]],
+    sent: list[tuple[str, list[tuple[float, float]], bool, bool]],
 ) -> tuple[
     list[tuple[int, list[str]]], dict[str, tuple[int, int, float, float]],
     list[dict[str, str | int | None]], set[int],
 ]:
     """Keep valid saved assignments and return pages, placements, flags and changes.
 
+    Sent rooms are (roomId, options, changed, movedIn). When a saved page no
+    longer fits, unchanged rooms are kept first, then changed ones, then rooms
+    moved there by hand, so a hand-moved room is the one that leaves (SL6.2.1).
     Placements map sent room IDs to (choice, page, left, top), in paper inches.
     Unsent pages pass through; empty saved pages remain reserved. Inputs are
     assumed valid and are never mutated.
     """
     pages = [(page, list(room_ids)) for page, room_ids in saved]
-    rooms = {room_id: (options, changed) for room_id, options, changed in sent}
+    rooms = {room_id: (options, (moved_in, changed))
+             for room_id, options, changed, moved_in in sent}
     origins = {room_id: page for page, room_ids in saved for room_id in room_ids}
     placed, too_big, queue = {}, set(), []
 
@@ -266,7 +270,7 @@ def keep_pages(
         pages[index] = (page, kept_ids)
         queue.extend(room_id for room_id in room_ids if room_id not in kept_ids)
 
-    new_rooms = [room_id for room_id, _, _ in sent if room_id not in origins]
+    new_rooms = [room_id for room_id, *_ in sent if room_id not in origins]
     for index, room_id in enumerate(new_rooms):
         if not pages or not pages[-1][1]:
             queue.extend(new_rooms[index:])
