@@ -225,7 +225,8 @@ def keep_pages(
 ]:
     """Keep valid saved assignments and return pages, placements, flags and changes.
 
-    Sent rooms are (roomId, options, changed, movedIn). When a saved page no
+    Sent rooms are (roomId, options, changed, movedIn), in phase order. Fit tests,
+    placements and returned sent pages follow phase order. When a saved page no
     longer fits, unchanged rooms are kept first, then changed ones, then rooms
     moved there by hand, so a hand-moved room is the one that leaves (SL6.2.1).
     Placements map sent room IDs to (choice, page, left, top), in paper inches.
@@ -233,6 +234,7 @@ def keep_pages(
     assumed valid and are never mutated.
     """
     pages = [(page, list(room_ids)) for page, room_ids in saved]
+    order = {room_id: index for index, (room_id, *_) in enumerate(sent)}
     rooms = {room_id: (options, (moved_in, changed))
              for room_id, options, changed, moved_in in sent}
     origins = {room_id: page for page, room_ids in saved for room_id in room_ids}
@@ -249,6 +251,7 @@ def keep_pages(
     for index, (page, room_ids) in enumerate(pages):
         if not room_ids or room_ids[0] not in rooms:
             continue
+        room_ids.sort(key=order.__getitem__)
         fitted = fit(room_ids)
         if fitted is not None:
             place(page, room_ids, fitted)
@@ -276,13 +279,15 @@ def keep_pages(
             queue.extend(new_rooms[index:])
             break
         page, room_ids = pages[-1]
-        fitted = fit([*room_ids, room_id])
+        candidates = sorted([*room_ids, room_id], key=order.__getitem__)
+        fitted = fit(candidates)
         if fitted is None:
             queue.extend(new_rooms[index:])
             break
-        room_ids.append(room_id)
-        place(page, room_ids, fitted)
+        pages[-1] = (page, candidates)
+        place(page, candidates, fitted)
 
+    queue.sort(key=order.__getitem__)
     choices, positions, packed_flags = pack_pages([rooms[room_id][0] for room_id in queue])
     last_saved = saved[-1][0] if saved else 0
     for room_id, choice, (page, left, top) in zip(queue, choices, positions):

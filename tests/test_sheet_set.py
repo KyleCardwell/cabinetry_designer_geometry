@@ -143,9 +143,19 @@ def test_chooses_room_layouts_per_page_in_room_order_sl5_2(options, choices, pla
         [(1, ["A", "M"])], [], set(),
         {"A": (0, 1, -17.5, 11.5), "M": (0, 1, -1.5, 11.5)},
     ),
+    (
+        [(1, ["B", "A"])], [("A", "S", False), ("B", "S", False)],
+        [(1, ["A", "B"])], [], set(),
+        {"A": (0, 1, -17.5, 11.5), "B": (0, 1, -1.5, 11.5)},
+    ),
+    (
+        [(1, ["B"])], [("N", "S", False), ("B", "S", False)],
+        [(1, ["N", "B"])], [], {1},
+        {"N": (0, 1, -17.5, 11.5), "B": (0, 1, -1.5, 11.5)},
+    ),
 ]])
-def test_keeps_saved_pages_and_moves_overflow_in_room_order_sl6_2(cases):
-    """Place the hand-checked saved assignments and report page changes (SL6.2, SL6.2.1)."""
+def test_keeps_saved_pages_and_moves_overflow_in_phase_order_sl6_5(cases):
+    """Place hand-checked assignments and report page changes (SL6.2, SL6.2.1, SL6.5)."""
     sizes = {"S": (15, 10), "H": (30, 12), "T": (30, 24)}
     for saved, sent, pages, flags, changed_pages, placements in cases:
         assert keep_pages(saved, [
@@ -346,8 +356,8 @@ def test_rejects_partial_saved_pages_and_unavailable_prints_or_new_room_targets_
             SheetSetPayload.model_validate({**sheet_set_payload, **invalid})
 
 
-def test_prints_pages_affected_by_moves_and_uses_saved_room_order_sl6_2(sheet_set_payload):
-    """Include moved pages, omit measurement-only pages and arrange saved order (SL6.2)."""
+def test_prints_pages_affected_by_moves_and_uses_phase_room_order_sl6_5(sheet_set_payload):
+    """Include moved pages, omit measurement-only pages and arrange phase order (SL6.5)."""
     pantry, laundry = sheet_set_payload["rooms"]
     measured = {**pantry, "room": {"id": "measured", "name": "Measured"}}
     result = draw_sheets({
@@ -377,16 +387,14 @@ def test_prints_pages_affected_by_moves_and_uses_saved_room_order_sl6_2(sheet_se
         result = draw_sheets({
             **sheet_set_payload, "assignment": assignment, "pageRevisions": {"1": ["PAGE REVISION"]},
         })
-        expected = ["pantry", "laundry"] if assignment is None else ["laundry", "pantry"]
-        assert result["pages"][0]["roomIds"] == expected
+        assert result["pages"][0]["roomIds"] == ["pantry", "laundry"]
         stem = result["pages"][0]["file"]
         with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
             doc = ezdxf.read(io.StringIO(archive.read(f"{stem}.dxf").decode()))
         assert len(doc.modelspace().query('LINE[layer=="DIVIDER"]')) == 1
         assert "PAGE REVISION" in [entity.dxf.text for entity in doc.modelspace().query('TEXT[layer=="TITLE"]')]
-        prefixes = ["R1", "R2"] if assignment is None else ["R2", "R1"]
         assert [insert.dxf.name for insert in doc.modelspace().query("INSERT")] == [
-            f"{prefix}_VIEW_{view}" for prefix in prefixes for view in ("PLAN", "A")
+            f"{prefix}_VIEW_{view}" for prefix in ("R1", "R2") for view in ("PLAN", "A")
         ]
 
 
