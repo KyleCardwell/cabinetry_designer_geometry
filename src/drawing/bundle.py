@@ -20,7 +20,7 @@ from .pdf import render_pdf
 from .plan_dxf import make_plan_doc
 from .sheet import (
     BlockItem, RoomBlock, block_dividers, make_sheet_doc, make_sheet_page,
-    keep_pages, pack_pages, room_block_options, spec_box_size, view_cells,
+    keep_pages, loosen_room, pack_pages, room_block_options, spec_box_size, spread_page, view_cells,
 )
 from .sheet_templates import SHEET_TEMPLATES
 
@@ -76,10 +76,17 @@ def draw(payload: dict) -> dict:
         views = room_sheet_views(model.room, model.plan, model.elevations, plot_scale)
         spec_size = spec_box_size(model.sheet.spec, plot_scale) if model.sheet.spec is not None else None
         options = room_block_options([item for item, _ in views], plot_scale, spec_size, template=template)
-        choices, _, _ = pack_pages([[size for _, size in options]], template=template)
-        arrangement = options[choices[0]][0]
+        choices, placements, packed_flags = pack_pages([[size for _, size in options]], template=template)
+        arrangement, size = options[choices[0]]
+        top_lefts, widths = spread_page(
+            [size], placements,
+            [loosen_room([item for item, _ in views], plot_scale, spec_size, arrangement)],
+            template=template,
+        )
         sheet_doc = make_sheet_doc(views, model.sheet, plot_scale, room_name=model.room.name,
-                                  arrangement=arrangement, template=template)
+                                  arrangement=arrangement, template=template,
+                                  top_left=top_lefts[0],
+                                  spread_width=None if packed_flags else widths[0])
         files.append(("sheet-1.dxf", doc_to_bytes(sheet_doc)))
         files.append(("drawings.pdf", render_pdf(
             [sheet_doc], template.name, plot_scale, sheet=True, template=template,
@@ -144,23 +151,32 @@ def draw_sheets(payload: dict) -> dict:
     for page, room_ids in assigned_pages:
         if page not in print_pages or not room_ids:
             continue
-        entries, sizes, placements = [], [], []
+        entries, sizes, placements, loosen = [], [], [], []
         for room_id in room_ids:
             index = indexes[room_id]
             choice, _, left, top = placed[room_id]
             arrangement, size = options[index][choice]
             blocks[index] = replace(blocks[index], arrangement=arrangement)
-            entries.append((index, (left, top)))
+            entries.append(index)
             sizes.append(size)
             placements.append((page, left, top))
-        dividers = block_dividers(sizes, placements, template=template)
-        rooms = [model.rooms[index].room for index, _ in entries]
+            block = blocks[index]
+            spec_size = spec_box_size(block.spec, plot_scale) if block.spec is not None else None
+            loosen.append(loosen_room([item for item, _ in block.views], plot_scale,
+                                      spec_size, arrangement))
+        top_lefts, widths = spread_page(sizes, placements, loosen, template=template)
+        too_big = any(flag["page"] == page and flag["kind"] == "tooBig" for flag in flags)
+        drawn_sizes = [(width, height) for width, (_, height) in zip(widths, sizes)]
+        dividers = block_dividers(drawn_sizes, [(page, *point) for point in top_lefts],
+                                  template=template)
+        rooms = [model.rooms[index].room for index in entries]
         stem = sheet_file_stem(model.sheet.jobName, page, [room.name for room in rooms])
         title_values = model.sheet.model_dump(exclude={"jobName"})
         title_values["revisions"] = model.pageRevisions.get(str(page), model.sheet.revisions)
         title = PayloadSheet(**title_values, page=str(page))
-        doc = make_sheet_page([(blocks[index], top_left) for index, top_left in entries],
-                              title, plot_scale, dividers=dividers[page], template=template)
+        doc = make_sheet_page([(blocks[index], point) for index, point in zip(entries, top_lefts)],
+                              title, plot_scale, dividers=dividers[page], template=template,
+                              spread_widths=None if too_big else widths)
         files.append((f"{stem}.dxf", doc_to_bytes(doc)))
         files.append((f"{stem}.pdf", render_pdf(
             [doc], template.name, plot_scale, sheet=True, template=template,

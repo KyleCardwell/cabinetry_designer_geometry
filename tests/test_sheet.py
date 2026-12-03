@@ -18,7 +18,7 @@ from src.drawing.models import DrawingPayload, PayloadSheet
 from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
     Arrangement, BlockItem, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
-    room_block_options, spec_box_size, view_cells,
+    loosen_room, room_block_options, spec_box_size, view_cells,
 )
 from src.dxf.writer import (
     TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
@@ -301,7 +301,7 @@ def test_sheet_bundle_draws_underlined_room_and_view_titles_sl3():
         y = anchor.y - .2 * height * 24
         assert tuple(line.dxf.start) == pytest.approx((left, y, 0))
         assert tuple(line.dxf.end) == pytest.approx((left + width, y, 0))
-    assert tuple(titles[0].dxf.insert) == (-420, 270, 0)
+    assert tuple(titles[0].dxf.insert) == (-143.25, 234, 0)
     for name in ("VIEW_PLAN", "VIEW_A"):
         assert not doc.blocks[name].query('TEXT[layer=="TEXT"]')
 
@@ -701,6 +701,28 @@ def test_tucks_specs_into_the_clear_plan_corner_sl5_6():
     assert layout.title_anchor == (15.25, -0.25)
     assert layout.inserts == {"P": (0, -10.40625)}
     assert (layout.width, layout.height) == (20, 10.65625)
+
+
+def test_caps_spread_view_gaps_and_centres_shorter_rows_under_specs_sl7_4():
+    scale = 24
+    items = [BlockItem(name, "elevation", name, (0, 0), (width * scale, 5 * scale))
+             for name, width in [("A", 8), ("B", 6), ("C", 4), ("D", 4)]]
+    arrangement = Arrangement(((0, 1, 2), (3,)))
+    spec_size = (5.5 * scale, 2 * scale)
+    tight = layout_room_block(items, (-420, 276), 793.5, scale,
+                              spec_size=spec_size, arrangement=arrangement)
+    assert loosen_room(items, scale, spec_size, arrangement) == 2
+    spread = layout_room_block(items, (-420, 276), 793.5, scale,
+                               spec_size=spec_size, arrangement=arrangement,
+                               spread_width=tight.width + 3 * scale)
+    assert spread.width == tight.width + 2 * scale
+    for left, right in zip(items[:2], items[1:3]):
+        gap = spread.inserts[right.name][0] - (spread.inserts[left.name][0] + left.high[0])
+        assert gap / scale == 1.5
+    centre = -420 + spread.width / 2
+    assert spread.inserts["D"][0] + items[3].high[0] / 2 == centre
+    assert spread.spec_origin[0] + spec_size[0] / 2 == centre
+    assert spread.title_anchor[0] == centre
 
 
 @pytest.mark.parametrize("paper, inches, top_line, date_x", [

@@ -39,6 +39,8 @@ ROOM_TITLE_BAND = 0.875
 VIEW_TITLE_HEIGHT = 0.25
 VIEW_TITLE_DROP = 0.5
 VIEW_GAP = 0.5
+MAX_VIEW_GAP = 1.5
+MAX_SHELF_SPACE = 1.5
 COLUMN_GAP = 1
 ROW_GAP = 0.75
 BLOCK_BOTTOM = 0.25
@@ -128,16 +130,55 @@ def pack_blocks(
     return placements, flags
 
 
+def spread_page(
+    sizes: list[tuple[float, float]], placements: list[tuple[int, float, float]],
+    loosen: list[float], *, template: SheetTemplate = ARCH_D,
+) -> tuple[list[tuple[float, float]], list[float]]:
+    """Loosen blocks, then spread one packed page's shelves in paper inches."""
+    positions = [(left, top) for _, left, top in placements]
+    widths = [width for width, _ in sizes]
+    if any(width > template.drawable_width + PACK_TOLERANCE
+           or height > template.drawable_height + PACK_TOLERANCE
+           for width, height in sizes):
+        return positions, widths
+
+    shelves = {}
+    for index, (_, _, top) in enumerate(placements):
+        shelves.setdefault(top, []).append(index)
+    heights = [max(sizes[index][1] for index in shelf) for shelf in shelves.values()]
+    free_h = template.drawable_height - sum(heights) - (len(shelves) - 1) * BLOCK_GAP
+    space_y = min(max(0, free_h) / (len(shelves) + 1), MAX_SHELF_SPACE)
+    top = template.drawable_top - space_y
+    for shelf, height in zip(shelves.values(), heights):
+        free = max(0, template.drawable_width - sum(widths[index] for index in shelf)
+                   - (len(shelf) - 1) * BLOCK_GAP)
+        share = free / (len(shelf) + 1)
+        growth = [min(loosen[index], share) for index in shelf]
+        space_x = (free - sum(growth)) / (len(shelf) + 1)
+        left = template.drawable_left + space_x
+        for index, extra in zip(shelf, growth):
+            widths[index] += extra
+            positions[index] = (left, top)
+            left += widths[index] + BLOCK_GAP + space_x
+        top -= height + BLOCK_GAP + space_y
+    return positions, widths
+
+
 def block_dividers(
     sizes: list[tuple[float, float]], placements: list[tuple[int, float, float]],
     *, template: SheetTemplate = ARCH_D,
 ) -> dict[int, list[tuple[tuple[float, float], tuple[float, float]]]]:
-    """Return paper-inch lines between neighbours and shelves on each packed page."""
+    """Return paper-inch mid-gap dividers for tight or spread placements and sizes."""
     shelves = {}
     lines = {page: [] for page, _, _ in placements}
     for (width, height), (page, left, top) in zip(sizes, placements):
         shelves.setdefault((page, top), []).append((left, width, height))
-    last_shelf = {page: top for page, top in shelves}
+    page_tops = {}
+    for page, top in shelves:
+        page_tops.setdefault(page, []).append(top)
+    next_top = {(page, top): following
+                for page, tops in page_tops.items()
+                for top, following in zip(tops, tops[1:])}
     border_top = template.border_top - DIVIDER_CLEAR
     border_bottom = template.border_bottom + DIVIDER_CLEAR
     border_left = template.border_left + DIVIDER_CLEAR
@@ -147,15 +188,15 @@ def block_dividers(
         bottom = top - max(height for _, _, height in blocks)
         divider_top = border_top
         if page in previous_bottom:
-            y = previous_bottom[page] - BLOCK_GAP / 2
+            y = (previous_bottom[page] + top) / 2
             lines[page].append(((border_left, y), (title_left, y)))
             divider_top = y - DIVIDER_CLEAR
         divider_bottom = (
-            border_bottom if top == last_shelf[page]
-            else bottom - BLOCK_GAP / 2 + DIVIDER_CLEAR
+            border_bottom if (page, top) not in next_top
+            else (bottom + next_top[page, top]) / 2 + DIVIDER_CLEAR
         )
-        for left, width, _ in blocks[:-1]:
-            x = left + width + BLOCK_GAP / 2
+        for (left, width, _), (following_left, _, _) in zip(blocks, blocks[1:]):
+            x = (left + width + following_left) / 2
             lines[page].append(((x, divider_top), (x, divider_bottom)))
         previous_bottom[page] = bottom
     return lines
@@ -502,11 +543,28 @@ def _layout_projection_pair(
                        spec_origin, title_anchor, title_align)
 
 
+def loosen_room(
+    items: list[BlockItem], plot_scale: float, spec_size: tuple[float, float] | None,
+    arrangement: Arrangement,
+) -> float:
+    """Return available block-width growth in paper inches, without changing rows."""
+    if arrangement.pair is not None or arrangement.spec != "above":
+        return 0
+    tight = loose = spec_size[0] if spec_size is not None else 0
+    for row in arrangement.rows:
+        width = sum(items[index].high[0] - items[index].low[0] for index in row)
+        gaps = max(0, len(row) - 1)
+        tight = max(tight, width + gaps * VIEW_GAP * plot_scale)
+        loose = max(loose, width + gaps * MAX_VIEW_GAP * plot_scale)
+    return (loose - tight) / plot_scale
+
+
 def layout_room_block(
     items: list[BlockItem], top_left: tuple[float, float], max_width: float, plot_scale: float,
     spec_size: tuple[float, float] | None = None, arrangement: Arrangement | None = None,
+    spread_width: float | None = None,
 ) -> BlockLayout:
-    """Wrap or explicitly group items, aligning each row's elevations on their floor."""
+    """Lay out model-inch rows, optionally loosening gaps to a model-inch width."""
     block_left, block_top = top_left
     if arrangement is None:
         arrangement = Arrangement(_greedy_room_rows(items, max_width, plot_scale, block_left))
@@ -514,6 +572,13 @@ def layout_room_block(
         return _layout_projection_pair(items, top_left, plot_scale, spec_size, arrangement)
     item_rows = [[items[index] for index in row] for row in arrangement.rows]
     tucked = spec_size is not None and arrangement.spec == "tucked"
+    row_widths = [sum(item.high[0] - item.low[0] for item in row)
+                  + max(0, len(row) - 1) * VIEW_GAP * plot_scale for row in item_rows]
+    drawn_width = None
+    if spread_width is not None and arrangement.spec == "above":
+        tight = max([spec_size[0] if spec_size is not None else 0, *row_widths])
+        capacity = loosen_room(items, plot_scale, spec_size, arrangement) * plot_scale
+        drawn_width = max(tight, min(spread_width, tight + capacity))
 
     inserts, titles = {}, []
     show_elevation_titles = sum(item.kind == "elevation" for item in items) > 1
@@ -522,7 +587,7 @@ def layout_room_block(
     if spec_size is not None and not tucked:
         row_top -= spec_size[1] + SPEC_GAP * plot_scale
     baseline = row_top
-    for row in item_rows:
+    for row, row_width in zip(item_rows, row_widths):
         below = max((max(0, -item.low[1]) for item in row if item.kind == "elevation"),
                     default=0)
         row_bottom = row_top - _row_height(row)
@@ -530,6 +595,13 @@ def layout_room_block(
         has_titles = show_elevation_titles and any(item.kind == "elevation" for item in row)
         baseline = row_bottom - VIEW_TITLE_DROP * plot_scale if has_titles else row_bottom
         left = block_left
+        gap = VIEW_GAP * plot_scale
+        if drawn_width is not None:
+            if len(row) > 1:
+                gap += min((drawn_width - row_width) / (len(row) - 1),
+                           (MAX_VIEW_GAP - VIEW_GAP) * plot_scale)
+            row_width += max(0, len(row) - 1) * (gap - VIEW_GAP * plot_scale)
+            left += (drawn_width - row_width) / 2
         for item in row:
             width = item.high[0] - item.low[0]
             inserts[item.name] = (
@@ -538,9 +610,9 @@ def layout_room_block(
             if show_elevation_titles and item.kind == "elevation":
                 titles.append((item.title, (left + width / 2, baseline)))
             rightmost = max(rightmost, left + width)
-            left += width + VIEW_GAP * plot_scale
+            left += width + gap
         row_top = baseline - ROW_GAP * plot_scale
-    width = rightmost - block_left
+    width = drawn_width if drawn_width is not None else rightmost - block_left
     spec_origin = None
     title_anchor = (block_left, block_top - ROOM_TITLE_HEIGHT * plot_scale)
     title_align = TextEntityAlignment.LEFT
@@ -987,12 +1059,14 @@ def draw_room_block(
     doc: Drawing, views: list[tuple[BlockItem, Drawing]], spec: PayloadSheetSpec | None,
     plot_scale: float, *, room_name: str, top_left: tuple[float, float],
     arrangement: Arrangement | None = None, template: SheetTemplate = ARCH_D,
+    spread_width: float | None = None,
 ) -> None:
     """Draw one full-size room block at its top left in model inches."""
     max_width = template.drawable_width * plot_scale
     spec_size = spec_box_size(spec, plot_scale) if spec is not None else None
     layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale,
-                               spec_size=spec_size, arrangement=arrangement)
+                               spec_size=spec_size, arrangement=arrangement,
+                               spread_width=spread_width)
     if layout.width > max_width or layout.height > template.drawable_height * plot_scale:
         logger.warning("Sheet room block %s exceeds the drawable area; keeping it full size", room_name)
     for item, view in views:
@@ -1016,12 +1090,16 @@ def make_sheet_doc(
     views: list[tuple[BlockItem, Drawing]], sheet: PayloadSheet, plot_scale: float,
     *, room_name: str = "", arrangement: Arrangement | None = None,
     template: SheetTemplate = ARCH_D,
+    top_left: tuple[float, float] | None = None, spread_width: float | None = None,
 ) -> Drawing:
-    """Import title-free views and draw their room block at the drawable area's top left."""
+    """Draw a single room using an optional paper-inch position and drawn width."""
     doc = new_sheet_doc(sheet, plot_scale, template=template)
+    if top_left is None:
+        top_left = (template.drawable_left, template.drawable_top)
     draw_room_block(doc, views, sheet.spec, plot_scale, room_name=room_name,
-                    top_left=(template.drawable_left * plot_scale, template.drawable_top * plot_scale),
-                    arrangement=arrangement, template=template)
+                    top_left=tuple(value * plot_scale for value in top_left),
+                    arrangement=arrangement, template=template,
+                    spread_width=spread_width * plot_scale if spread_width is not None else None)
     frame_drawing(doc, plot_scale, padding=0)
     doc.update_extents()
     return doc
@@ -1031,13 +1109,15 @@ def make_sheet_page(
     blocks: list[tuple[RoomBlock, tuple[float, float]]], sheet: PayloadSheet, plot_scale: float,
     *, dividers: list[tuple[tuple[float, float], tuple[float, float]]],
     template: SheetTemplate = ARCH_D,
+    spread_widths: list[float] | None = None,
 ) -> Drawing:
     """Build a numbered sheet-set page from blocks and dividers in paper inches."""
     doc = new_sheet_doc(sheet, plot_scale, template=template)
-    for block, top_left in blocks:
+    for index, (block, top_left) in enumerate(blocks):
         draw_room_block(doc, block.views, block.spec, plot_scale, room_name=block.room_name,
                         top_left=tuple(value * plot_scale for value in top_left),
-                        arrangement=block.arrangement, template=template)
+                        arrangement=block.arrangement, template=template,
+                        spread_width=spread_widths[index] * plot_scale if spread_widths is not None else None)
     for start, end in dividers:
         doc.modelspace().add_line(
             tuple(value * plot_scale for value in start),

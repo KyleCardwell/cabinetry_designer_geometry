@@ -14,6 +14,7 @@ from src.drawing.bundle import draw_sheets, room_sheet_views, sheet_file_stem
 from src.drawing.models import DrawingPayload, SheetSetPayload
 from src.drawing.sheet import (
     Arrangement, BlockItem, block_dividers, keep_pages, pack_blocks, pack_pages, room_block_options,
+    spread_page,
 )
 from src.drawing.sheet_templates import SHEET_TEMPLATES
 from tests.test_sheet import PAYLOAD, SHEET
@@ -450,3 +451,61 @@ def test_returns_selected_paper_in_sheet_assignment_and_ignores_saved_paper_sl7_
                     expected = {None: (2592, 1728), "archD": (2592, 1728),
                                 "ledger": (1224, 792), "letter": (612, 792)}[paper]
                     assert (pdf.pages[0].mediabox.width, pdf.pages[0].mediabox.height) == expected
+
+
+@pytest.mark.parametrize("cases", [[
+    ([(8, 6)], [0], [(-4.96875, 10)], [8], []),
+    ([(18, 20), (10, 18)], [0, 0],
+     [(-16.1458333333, 10), (4.2083333333, 10)], [18, 10],
+     [((3.03125, 11.25), (3.03125, -11.25))]),
+    ([(18, 20), (10, 18)], [3, 0],
+     [(-16.5972222222, 10), (4.6597222222, 10)], [19.3541666667, 10],
+     [((3.7083333333, 11.25), (3.7083333333, -11.25))]),
+    ([(18, 10), (10, 8), (18, 10), (10, 8)], [0, 0, 0, 0],
+     [(-16.1458333333, 10.8333333333), (4.2083333333, 10.8333333333),
+      (-16.1458333333, -.8333333333), (4.2083333333, -.8333333333)], [18, 10, 18, 10],
+     [((3.03125, 11.25), (3.03125, .5)), ((-17.25, 0), (15.3125, 0)),
+      ((3.03125, -.5), (3.03125, -11.25))]),
+]])
+def test_spreads_rooms_and_shelves_with_mid_gap_dividers_sl7_4(cases):
+    for sizes, loosen, expected, widths, lines in cases:
+        packed, _ = pack_blocks(sizes)
+        positions, drawn = spread_page(sizes, packed, loosen)
+        assert drawn == pytest.approx(widths)
+        for position, wanted in zip(positions, expected, strict=True):
+            assert position == pytest.approx(wanted)
+        dividers = block_dividers([(width, height) for width, (_, height) in zip(drawn, sizes)],
+                                  [(1, *position) for position in positions])[1]
+        for actual, wanted in zip(dividers, lines, strict=True):
+            for point, expected_point in zip(actual, wanted, strict=True):
+                assert point == pytest.approx(expected_point)
+
+
+def test_draws_spread_dividers_for_saved_pages_with_their_assigned_names_sl7_4(sheet_set_payload):
+    assignment = {"format": 1, "paperSize": "archD", "pages": [
+        {"page": 3, "roomIds": ["pantry", "laundry"]},
+    ]}
+    result = draw_sheets({**sheet_set_payload, "assignment": assignment, "printPages": [3]})
+    stem = "Tingey_3_Pantry-Laundry"
+    assert result["assignment"] == assignment
+    assert result["pages"] == [{"page": 3, "roomIds": ["pantry", "laundry"], "file": stem}]
+    assert result["files"] == [f"{stem}.dxf", f"{stem}.pdf", "sheets.json"]
+    assert result["flags"] == []
+    with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
+        doc = ezdxf.read(io.StringIO(archive.read(f"{stem}.dxf").decode()))
+
+    model = SheetSetPayload.model_validate(sheet_set_payload)
+    inserts = {entity.dxf.name: entity.dxf.insert for entity in doc.modelspace().query("INSERT")}
+    edges = []
+    for index, room in enumerate(model.rooms, start=1):
+        views = room_sheet_views(room.room, room.plan, room.elevations, 24, prefix=f"R{index}_")
+        edges.append((min(inserts[item.name].x + item.low[0] for item, _ in views) / 24,
+                      max(inserts[item.name].x + item.high[0] for item, _ in views) / 24))
+    left_space = edges[0][0] + 17.5
+    between = edges[1][0] - edges[0][1]
+    right_space = 15.5625 - edges[1][1]
+    assert left_space > 0
+    assert (left_space, between - 1) == pytest.approx((right_space, right_space))
+    divider, = doc.modelspace().query('LINE[layer=="DIVIDER"]')
+    assert divider.dxf.start.x / 24 == pytest.approx((edges[0][1] + edges[1][0]) / 2)
+    assert divider.dxf.end.x == divider.dxf.start.x
