@@ -1,7 +1,7 @@
-"""Room blocks and specification boxes on a centred Arch D sheet (SL1, SL3, SL4.1)."""
+"""Room blocks and specification boxes on a centred sheet (SL1, SL3, SL4.1)."""
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 from math import ceil, floor, pi, tan
 from typing import Literal
@@ -21,17 +21,12 @@ from src.dxf.writer import (
 from .arcs import flatten_outline
 from .logo import add_logo
 from .models import PayloadDoorSketch, PayloadSheet, PayloadSheetSpec
+from .sheet_templates import ARCH_D, SheetTemplate
 
 
 logger = logging.getLogger(__name__)
 
 # Drawable area and packing distances in paper inches.
-DRAWABLE_LEFT = -17.5
-DRAWABLE_TOP = 11.5
-DRAWABLE_WIDTH = 33.0625
-DRAWABLE_HEIGHT = 23
-DRAWABLE_RIGHT = DRAWABLE_LEFT + DRAWABLE_WIDTH
-DRAWABLE_BOTTOM = DRAWABLE_TOP - DRAWABLE_HEIGHT
 BLOCK_GAP = 1
 DIVIDER_CLEAR = 0.5
 PACK_TOLERANCE = 1e-6
@@ -106,25 +101,26 @@ class BlockLayout:
 
 def pack_blocks(
     sizes: list[tuple[float, float]],
+    *, template: SheetTemplate = ARCH_D,
 ) -> tuple[list[tuple[int, float, float]], list[tuple[int, int, str]]]:
     """Shelf-pack paper-inch sizes in payload order, isolating oversized blocks."""
     placements, flags = [], []
-    page, top, x, shelf_h, page_used = 1, DRAWABLE_TOP, DRAWABLE_LEFT, 0, False
+    page, top, x, shelf_h, page_used = 1, template.drawable_top, template.drawable_left, 0, False
     for index, (width, height) in enumerate(sizes):
-        if width > DRAWABLE_WIDTH + PACK_TOLERANCE or height > DRAWABLE_HEIGHT + PACK_TOLERANCE:
+        if width > template.drawable_width + PACK_TOLERANCE or height > template.drawable_height + PACK_TOLERANCE:
             if page_used:
                 page += 1
-            placements.append((page, DRAWABLE_LEFT, DRAWABLE_TOP))
+            placements.append((page, template.drawable_left, template.drawable_top))
             flags.append((index, page, "tooBig"))
             page += 1
-            top, x, shelf_h, page_used = DRAWABLE_TOP, DRAWABLE_LEFT, 0, False
+            top, x, shelf_h, page_used = template.drawable_top, template.drawable_left, 0, False
             continue
-        if x > DRAWABLE_LEFT and x + width > DRAWABLE_RIGHT + PACK_TOLERANCE:
+        if x > template.drawable_left and x + width > template.drawable_right + PACK_TOLERANCE:
             top -= shelf_h + BLOCK_GAP
-            x, shelf_h = DRAWABLE_LEFT, 0
-        if top - height < DRAWABLE_BOTTOM - PACK_TOLERANCE:
+            x, shelf_h = template.drawable_left, 0
+        if top - height < template.drawable_bottom - PACK_TOLERANCE:
             page += 1
-            top, x, shelf_h = DRAWABLE_TOP, DRAWABLE_LEFT, 0
+            top, x, shelf_h = template.drawable_top, template.drawable_left, 0
         placements.append((page, x, top))
         x += width + BLOCK_GAP
         shelf_h = max(shelf_h, height)
@@ -134,6 +130,7 @@ def pack_blocks(
 
 def block_dividers(
     sizes: list[tuple[float, float]], placements: list[tuple[int, float, float]],
+    *, template: SheetTemplate = ARCH_D,
 ) -> dict[int, list[tuple[tuple[float, float], tuple[float, float]]]]:
     """Return paper-inch lines between neighbours and shelves on each packed page."""
     shelves = {}
@@ -141,10 +138,10 @@ def block_dividers(
     for (width, height), (page, left, top) in zip(sizes, placements):
         shelves.setdefault((page, top), []).append((left, width, height))
     last_shelf = {page: top for page, top in shelves}
-    border_top = BORDER_LINES[0][0][1] - DIVIDER_CLEAR
-    border_bottom = BORDER_LINES[1][0][1] + DIVIDER_CLEAR
-    border_left = BORDER_LINES[2][0][0] + DIVIDER_CLEAR
-    title_left = BORDER_LINES[6][0][0] - DIVIDER_CLEAR
+    border_top = template.border_top - DIVIDER_CLEAR
+    border_bottom = template.border_bottom + DIVIDER_CLEAR
+    border_left = template.border_left + DIVIDER_CLEAR
+    title_left = template.strip_left - DIVIDER_CLEAR
     previous_bottom = {}
     for (page, top), blocks in shelves.items():
         bottom = top - max(height for _, _, height in blocks)
@@ -166,6 +163,7 @@ def block_dividers(
 
 def _fit_page(
     options: list[list[tuple[float, float]]],
+    *, template: SheetTemplate = ARCH_D,
 ) -> tuple[tuple[int, ...], list[tuple[int, float, float]]] | None:
     """Choose the best layouts fitting one page, with the packer's room limit."""
     if len(options) > PAGE_ROOM_LIMIT:
@@ -176,10 +174,10 @@ def _fit_page(
     best_key, best_fit = None, None
     for indexes in product(*(range(len(room)) for room in rooms)):
         sizes = [room[choice] for room, choice in zip(rooms, indexes)]
-        packed, packed_flags = pack_blocks(sizes)
+        packed, packed_flags = pack_blocks(sizes, template=template)
         if packed_flags or any(number != 1 for number, _, _ in packed):
             continue
-        used_height = DRAWABLE_TOP - min(
+        used_height = template.drawable_top - min(
             top - height for (_, _, top), (_, height) in zip(packed, sizes)
         )
         key = (sum(indexes), used_height, indexes)
@@ -190,6 +188,7 @@ def _fit_page(
 
 def pack_pages(
     options: list[list[tuple[float, float]]],
+    *, template: SheetTemplate = ARCH_D,
 ) -> tuple[list[int], list[tuple[int, float, float]], list[tuple[int, int, str]]]:
     """Choose layouts for the longest ordered group that fits each sheet page."""
     choices, placements, flags = [], [], []
@@ -198,13 +197,13 @@ def pack_pages(
         best = None
         for count in range(1, min(PAGE_ROOM_LIMIT, len(options) - index) + 1):
             rooms = options[index:index + count]
-            best_fit = _fit_page(rooms)
+            best_fit = _fit_page(rooms, template=template)
             if best_fit is None:
                 break
             best = best_fit
         if best is None:
             choices.append(0)
-            placements.append((page, DRAWABLE_LEFT, DRAWABLE_TOP))
+            placements.append((page, template.drawable_left, template.drawable_top))
             flags.append((index, page, "tooBig"))
             index += 1
         else:
@@ -219,6 +218,7 @@ def pack_pages(
 def keep_pages(
     saved: list[tuple[int, list[str]]],
     sent: list[tuple[str, list[tuple[float, float]], bool, bool]],
+    *, template: SheetTemplate = ARCH_D,
 ) -> tuple[
     list[tuple[int, list[str]]], dict[str, tuple[int, int, float, float]],
     list[dict[str, str | int | None]], set[int],
@@ -241,7 +241,7 @@ def keep_pages(
     placed, too_big, queue = {}, set(), []
 
     def fit(room_ids):
-        return _fit_page([rooms[room_id][0] for room_id in room_ids])
+        return _fit_page([rooms[room_id][0] for room_id in room_ids], template=template)
 
     def place(page, room_ids, fitted):
         choices, positions = fitted
@@ -268,7 +268,7 @@ def keep_pages(
             place(page, kept_ids, fitted)
         else:
             kept_ids = room_ids[:1]
-            placed[room_ids[0]] = (0, page, DRAWABLE_LEFT, DRAWABLE_TOP)
+            placed[room_ids[0]] = (0, page, template.drawable_left, template.drawable_top)
             too_big.add(room_ids[0])
         pages[index] = (page, kept_ids)
         queue.extend(room_id for room_id in room_ids if room_id not in kept_ids)
@@ -288,7 +288,7 @@ def keep_pages(
         place(page, candidates, fitted)
 
     queue.sort(key=order.__getitem__)
-    choices, positions, packed_flags = pack_pages([rooms[room_id][0] for room_id in queue])
+    choices, positions, packed_flags = pack_pages([rooms[room_id][0] for room_id in queue], template=template)
     last_saved = saved[-1][0] if saved else 0
     for room_id, choice, (page, left, top) in zip(queue, choices, positions):
         page += last_saved
@@ -568,9 +568,10 @@ def layout_room_block(
 
 def room_block_options(
     items: list[BlockItem], plot_scale: float, spec_size: tuple[float, float] | None = None,
+    *, template: SheetTemplate = ARCH_D,
 ) -> list[tuple[Arrangement, tuple[float, float]]]:
     """Prefer fitting projection pairs (spec above, then beside), then greedy and plain/tucked arrangements."""
-    max_width = DRAWABLE_WIDTH * plot_scale
+    max_width = template.drawable_width * plot_scale
 
     def measure(arrangement):
         layout = layout_room_block(items, (0, 0), max_width, plot_scale,
@@ -584,7 +585,7 @@ def room_block_options(
         for spec in (("above", "side") if spec_size is not None else ("above",)):
             option = measure(Arrangement(spec=spec, pair=aligned))
             width, height = option[1]
-            if width <= DRAWABLE_WIDTH + PACK_TOLERANCE and height <= DRAWABLE_HEIGHT + PACK_TOLERANCE:
+            if width <= template.drawable_width + PACK_TOLERANCE and height <= template.drawable_height + PACK_TOLERANCE:
                 pairs.append(option)
 
     greedy = _greedy_room_rows(items, max_width, plot_scale)
@@ -615,7 +616,7 @@ def room_block_options(
         except ValueError:
             continue  # This tucked arrangement has no clear spot.
         width, height = option[1]
-        if width > DRAWABLE_WIDTH + PACK_TOLERANCE or height > DRAWABLE_HEIGHT + PACK_TOLERANCE:
+        if width > template.drawable_width + PACK_TOLERANCE or height > template.drawable_height + PACK_TOLERANCE:
             continue
         if any(abs(width - w) <= PACK_TOLERANCE and abs(height - h) <= PACK_TOLERANCE
                for _, (w, h) in options):
@@ -911,46 +912,6 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
             text(value, cx, 1.61 + index * 0.21, SPEC_VALUE_HEIGHT, center=True)
 
 
-# Paper inches, copied from the shop's 24 x 36 template; arcs run counter-clockwise.
-BORDER_LINES = (
-    ((-17.375, 11.75), (17.375, 11.75)),
-    ((-17.375, -11.75), (17.375, -11.75)),
-    ((-17.75, 11.375), (-17.75, -11.375)),
-    ((17.75, 11.375), (17.75, -11.375)),
-    ((17.5625, 11.375), (17.5625, 3.75)),
-    ((17.375, 11.5625), (16, 11.5625)),
-    ((15.8125, 11.375), (15.8125, 3.75)),
-    ((16, 3.5625), (17.375, 3.5625)),
-    ((16, 3.375), (17.375, 3.375)),
-    ((16, -3.375), (17.375, -3.375)),
-    ((15.8125, 3.1875), (15.8125, -3.1875)),
-    ((17.5625, -3.1875), (17.5625, 3.1875)),
-    ((17.5625, -3.75), (17.5625, -11.375)),
-    ((17.375, -3.5625), (16, -3.5625)),
-    ((15.8125, -3.75), (15.8125, -11.375)),
-    ((16, -11.5625), (17.375, -11.5625)),
-    *(((15.8125, y), (17.5625, y)) for y in (-9.3125, -10.0625, -10.8125)),
-)
-BORDER_ARCS = (
-    ((-17.375, 11.375), .375, 90, 180),
-    ((17.375, 11.375), .375, 0, 90),
-    ((17.375, -11.375), .375, 270, 360),
-    ((-17.375, -11.375), .375, 180, 270),
-    ((17.375, 11.375), .1875, 0, 90),
-    ((16, 11.375), .1875, 90, 180),
-    ((16, 3.75), .1875, 180, 270),
-    ((17.375, 3.75), .1875, 270, 360),
-    ((17.375, 3.1875), .1875, 0, 90),
-    ((16, 3.1875), .1875, 90, 180),
-    ((16, -3.1875), .1875, 180, 270),
-    ((17.375, -3.1875), .1875, 270, 360),
-    ((17.375, -3.75), .1875, 0, 90),
-    ((16, -3.75), .1875, 90, 180),
-    ((16, -11.375), .1875, 180, 270),
-    ((17.375, -11.375), .1875, 270, 360),
-)
-
-
 def sheet_scale_label(plot_scale: float) -> str:
     """The shop's scale value, without the separate SCALE label."""
     architectural = {12: '1', 16: '3/4', 24: '1/2', 32: '3/8', 48: '1/4'}
@@ -974,35 +935,28 @@ def _title_text(doc, text, anchor, height, plot_scale, *, slot, rotation=0,
     entity.set_placement(tuple(value * plot_scale for value in anchor), align=align)
 
 
-def _draw_template(doc: Drawing, sheet: PayloadSheet, plot_scale: float) -> None:
+def _draw_template(doc: Drawing, sheet: PayloadSheet, plot_scale: float,
+                   *, template: SheetTemplate = ARCH_D) -> None:
     msp = doc.modelspace()
-    for start, end in BORDER_LINES:
+    for start, end in template.border_lines:
         msp.add_line(tuple(v * plot_scale for v in start), tuple(v * plot_scale for v in end),
                      dxfattribs={"layer": "BORDER"})
-    for center, radius, start, end in BORDER_ARCS:
+    for center, radius, start, end in template.border_arcs:
         msp.add_arc(tuple(v * plot_scale for v in center), radius * plot_scale, start, end,
                     dxfattribs={"layer": "BORDER"})
 
-    for text, anchor, height, rotation, slot in (
-        ("REVISIONS", (16.6875, 11.25), .3, 0, 1.5),
-        ("JOB NAME", (16.25, -6.4375), .25, 90, 5.5),
-        ("DATE", (16.6875, -9.5625), .2, 0, 1.5),
-        ("SCALE", (16.6875, -10.3125), .2, 0, 1.5),
-        ("PAGE NO.", (16.6875, -11.0625), .2, 0, 1.5),
-        ("4311 WEST 8480 SOUTH, WEST JORDAN, UT 84088", (17.227, 0), .2, 90, 6.5),
-        ("PHONE (801) 280-5005     FAX (801) 280-5353", (17.468, 0), .2, 90, 6.5),
-    ):
-        _title_text(doc, text, anchor, height, plot_scale, rotation=rotation, slot=slot)
-    # SL7.1: job title in the title font, in caps; row text sized to stay inside its box.
-    _title_text(doc, sheet.jobTitle.upper(), (16.5, -6.4375), .3125, plot_scale, rotation=90,
-                align=TextEntityAlignment.TOP_CENTER, slot=5.25, title_font=True)
-    _title_text(doc, sheet.jobAddress, (16.9375, -6.4375), .1875, plot_scale, rotation=90,
-                align=TextEntityAlignment.TOP_CENTER, slot=5.5)
-    for text, y in ((sheet.date, -9.9375), (sheet_scale_label(plot_scale), -10.6875),
-                    (sheet.page, -11.4375)):
-        _title_text(doc, text, (16.6875, y), .25, plot_scale, slot=1.5)
-    for n, text in enumerate(sheet.revisions[-20:]):
-        _title_text(doc, text, (16.6875, 10.875 - .375 * n), .3, plot_scale, slot=1.5)
+    values = {"jobTitle": sheet.jobTitle.upper(), "jobAddress": sheet.jobAddress,
+              "date": sheet.date, "scale": sheet_scale_label(plot_scale), "page": sheet.page}
+    revision = template.revision_line
+    revisions = tuple(
+        replace(revision, text=text,
+                anchor=(revision.anchor[0], revision.anchor[1] - template.revision_pitch * n))
+        for n, text in enumerate(sheet.revisions[-template.revision_max:])
+    )
+    for field in (*template.title_fields, *revisions):
+        _title_text(doc, values[field.value] if field.value else field.text,
+                    field.anchor, field.height, plot_scale, rotation=field.rotation,
+                    slot=field.slot, align=field.align, title_font=field.title_font)
 
 
 def _room_block_title(doc, text, anchor, height, plot_scale, *, align):
@@ -1018,27 +972,28 @@ def _room_block_title(doc, text, anchor, height, plot_scale, *, align):
     msp.add_line((left, y), (left + width, y), dxfattribs={"layer": "TITLE"})
 
 
-def new_sheet_doc(sheet: PayloadSheet, plot_scale: float) -> Drawing:
+def new_sheet_doc(sheet: PayloadSheet, plot_scale: float,
+                  *, template: SheetTemplate = ARCH_D) -> Drawing:
     """Create the shared sheet template, title block and optional logo."""
     doc = create_dxf_document(include_sheet=True)
     add_dimstyle(doc, plot_scale)
-    _draw_template(doc, sheet, plot_scale)
+    _draw_template(doc, sheet, plot_scale, template=template)
     if sheet.logoSvg is not None:
-        add_logo(doc, sheet.logoSvg, plot_scale)
+        add_logo(doc, sheet.logoSvg, plot_scale, template=template)
     return doc
 
 
 def draw_room_block(
     doc: Drawing, views: list[tuple[BlockItem, Drawing]], spec: PayloadSheetSpec | None,
     plot_scale: float, *, room_name: str, top_left: tuple[float, float],
-    arrangement: Arrangement | None = None,
+    arrangement: Arrangement | None = None, template: SheetTemplate = ARCH_D,
 ) -> None:
     """Draw one full-size room block at its top left in model inches."""
-    max_width = DRAWABLE_WIDTH * plot_scale
+    max_width = template.drawable_width * plot_scale
     spec_size = spec_box_size(spec, plot_scale) if spec is not None else None
     layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale,
                                spec_size=spec_size, arrangement=arrangement)
-    if layout.width > max_width or layout.height > DRAWABLE_HEIGHT * plot_scale:
+    if layout.width > max_width or layout.height > template.drawable_height * plot_scale:
         logger.warning("Sheet room block %s exceeds the drawable area; keeping it full size", room_name)
     for item, view in views:
         block = doc.blocks.new(item.name)
@@ -1060,12 +1015,13 @@ def draw_room_block(
 def make_sheet_doc(
     views: list[tuple[BlockItem, Drawing]], sheet: PayloadSheet, plot_scale: float,
     *, room_name: str = "", arrangement: Arrangement | None = None,
+    template: SheetTemplate = ARCH_D,
 ) -> Drawing:
     """Import title-free views and draw their room block at the drawable area's top left."""
-    doc = new_sheet_doc(sheet, plot_scale)
+    doc = new_sheet_doc(sheet, plot_scale, template=template)
     draw_room_block(doc, views, sheet.spec, plot_scale, room_name=room_name,
-                    top_left=(DRAWABLE_LEFT * plot_scale, DRAWABLE_TOP * plot_scale),
-                    arrangement=arrangement)
+                    top_left=(template.drawable_left * plot_scale, template.drawable_top * plot_scale),
+                    arrangement=arrangement, template=template)
     frame_drawing(doc, plot_scale, padding=0)
     doc.update_extents()
     return doc
@@ -1074,13 +1030,14 @@ def make_sheet_doc(
 def make_sheet_page(
     blocks: list[tuple[RoomBlock, tuple[float, float]]], sheet: PayloadSheet, plot_scale: float,
     *, dividers: list[tuple[tuple[float, float], tuple[float, float]]],
+    template: SheetTemplate = ARCH_D,
 ) -> Drawing:
     """Build a numbered sheet-set page from blocks and dividers in paper inches."""
-    doc = new_sheet_doc(sheet, plot_scale)
+    doc = new_sheet_doc(sheet, plot_scale, template=template)
     for block, top_left in blocks:
         draw_room_block(doc, block.views, block.spec, plot_scale, room_name=block.room_name,
                         top_left=tuple(value * plot_scale for value in top_left),
-                        arrangement=block.arrangement)
+                        arrangement=block.arrangement, template=template)
     for start, end in dividers:
         doc.modelspace().add_line(
             tuple(value * plot_scale for value in start),

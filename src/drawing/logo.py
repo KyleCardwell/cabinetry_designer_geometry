@@ -10,6 +10,8 @@ from svgelements import (
     SVG, Arc, Close, CubicBezier, Line, Move, Path, QuadraticBezier, Shape,
 )
 
+from .sheet_templates import ARCH_D, SheetTemplate
+
 
 logger = logging.getLogger(__name__)
 SHAPE_TAGS = {"path", "rect", "circle", "ellipse", "polygon", "polyline"}
@@ -42,7 +44,8 @@ def _element_paths(svg_path: Path, point) -> list[ezpath.Path]:
     return paths
 
 
-def add_logo(doc: Drawing, text: str, plot_scale: float) -> None:
+def add_logo(doc: Drawing, text: str, plot_scale: float,
+             *, template: SheetTemplate = ARCH_D) -> None:
     """Insert one LOGO block; invalid or unfilled SVGs warn and leave it absent."""
     block = None
     try:
@@ -76,11 +79,12 @@ def add_logo(doc: Drawing, text: str, plot_scale: float) -> None:
         right = max(bounds[2] for _, bounds in elements)
         bottom = max(bounds[3] for _, bounds in elements)
         uc, vc = (left + right) / 2, (top + bottom) / 2
-        scale = min(.9375 / (bottom - top), 6.375 / (right - left))
+        scale = min(template.logo_fit[0] / (bottom - top),
+                    template.logo_fit[1] / (right - left))
 
         def point(p):
-            return ((16.40625 + scale * (p.y - vc)) * plot_scale,
-                    scale * (p.x - uc) * plot_scale)
+            return ((template.logo_center[0] + scale * (p.y - vc)) * plot_scale,
+                    (template.logo_center[1] + scale * (p.x - uc)) * plot_scale)
 
         block = doc.blocks.new("LOGO")
         for path, _ in elements:

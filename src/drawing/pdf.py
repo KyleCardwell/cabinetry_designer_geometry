@@ -15,6 +15,8 @@ from matplotlib.figure import Figure
 
 from src.dxf.writer import TEXT_FAMILY
 
+from .sheet_templates import ARCH_D, SheetTemplate
+
 
 PAPER_SIZES = {"letter": (8.5, 11), "ledger": (11, 17), "archD": (24, 36)}
 PRINTER_MARGIN = 0.25
@@ -105,10 +107,8 @@ def _add_part_number_layer(base_pdf: bytes, overlay_pdf: bytes, pages: list[int]
 
 
 def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str | None = None,
-               *, sheet: bool = False) -> bytes:
-    """Render documents; sheets use Arch D with their own title-block notes."""
-    if sheet:
-        paper = "archD"
+               *, sheet: bool = False, template: SheetTemplate = ARCH_D) -> bytes:
+    """Render sheets on their exact centred paper at plot scale; fit other drawings."""
     buffer = io.BytesIO()
     overlay_buffer = io.BytesIO()
     part_number_pages = [
@@ -134,9 +134,14 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
         overlays = (stack.enter_context(PdfPages(overlay_buffer, metadata=metadata))
                     if part_number_pages else None)
         for page, doc in enumerate(docs, start=1):
-            low, high = doc.header["$EXTMIN"], doc.header["$EXTMAX"]
-            w, h, scale, to_scale = fit_page(high[0] - low[0], high[1] - low[1], paper, plot_scale)
-            cx, cy = (low[0] + high[0]) / 2, (low[1] + high[1]) / 2
+            if sheet:
+                w, h = template.paper_size
+                scale, to_scale = plot_scale, True
+                cx, cy = 0, 0
+            else:
+                low, high = doc.header["$EXTMIN"], doc.header["$EXTMAX"]
+                w, h, scale, to_scale = fit_page(high[0] - low[0], high[1] - low[1], paper, plot_scale)
+                cx, cy = (low[0] + high[0]) / 2, (low[1] + high[1]) / 2
             fig = Figure(figsize=(w, h), facecolor="white")
             ax = fig.add_axes((0, 0, 1, 1))
             ax.set_axis_off()
@@ -170,8 +175,6 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
                     fontsize=72 / 8, color="black",
                 )
                 logger.info("PDF page %d scale note: %s", page, label)
-            elif not to_scale:
-                logger.warning("PDF sheet page %d: NOT TO SCALE", page)
             if not sheet and revision and revision.strip():
                 fig.text(
                     3 / 16, 3 / 16, revision,

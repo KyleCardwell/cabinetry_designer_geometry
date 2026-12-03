@@ -647,7 +647,7 @@ class PayloadSheetSpec(BaseModel):
 
 
 class PayloadSheet(BaseModel):
-    """Arch D title-block values; logoSvg is optional SVG file text (SL2).
+    """Sheet title-block values; logoSvg is optional SVG file text (SL2).
 
     Other values print as sent; revisions are oldest first (SL1).
     """
@@ -666,7 +666,7 @@ class PayloadSheet(BaseModel):
 
 
 class PayloadSheetSetTitle(BaseModel):
-    """Shared Arch D title-block values and the sheet set's filename job name (SL5)."""
+    """Shared sheet title-block values and the sheet set's filename job name (SL5)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -701,11 +701,15 @@ class PayloadSheetAssignmentPage(BaseModel):
 
 
 class PayloadSheetAssignment(BaseModel):
-    """Versioned saved pages, ascending with gaps allowed and unique rooms (SL6.2)."""
+    """Saved pages and optional paperSize metadata; geometry ignores that metadata (SL7.2).
+
+    Page numbers ascend with gaps allowed; rooms are unique (SL6.2).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     format: Literal[1]
+    paperSize: Literal["letter", "ledger", "archD"] | None = None
     pages: list[PayloadSheetAssignmentPage]
 
     @model_validator(mode="after")
@@ -724,6 +728,7 @@ class SheetSetPayload(BaseModel):
 
     Null printPages selects all occupied pages; pageRevisions overrides the
     shared revision lines per page. Unsent saved pages stay in the assignment.
+    paperSize selects the sheet template; omitted or null uses Arch D (SL7.2).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -731,7 +736,7 @@ class SheetSetPayload(BaseModel):
     payloadVersion: Literal[1]
     units: Literal["in"]
     plotScale: float | None = Field(default=None, gt=0)
-    paperSize: Literal["archD"] | None = None
+    paperSize: Literal["letter", "ledger", "archD"] | None = None
     sheet: PayloadSheetSetTitle
     rooms: list[PayloadSheetRoom] = Field(min_length=1, max_length=40)
     assignment: PayloadSheetAssignment | None = None
@@ -767,7 +772,7 @@ class SheetSetPayload(BaseModel):
 
 
 class DrawingPayload(BaseModel):
-    """Drawing request; paperSize selects PDF paper, defaulting to letter when omitted."""
+    """Drawing request; paperSize defaults to Arch D for sheets, otherwise letter."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -781,5 +786,5 @@ class DrawingPayload(BaseModel):
     # The room in plan (SPEC-44). None draws no plan.dxf, so a payload without it round-trips.
     plan: PayloadPlan | None = None
     sheet: PayloadSheet | None = Field(
-        default=None, description="Optional Arch D sheet and title block; absent keeps separate view pages (SL1).",
+        default=None, description="Optional sheet and title block; absent keeps separate view pages (SL1).",
     )

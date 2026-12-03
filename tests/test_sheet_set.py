@@ -15,6 +15,7 @@ from src.drawing.models import DrawingPayload, SheetSetPayload
 from src.drawing.sheet import (
     Arrangement, BlockItem, block_dividers, keep_pages, pack_blocks, pack_pages, room_block_options,
 )
+from src.drawing.sheet_templates import SHEET_TEMPLATES
 from tests.test_sheet import PAYLOAD, SHEET
 
 
@@ -304,9 +305,9 @@ def test_prints_saved_page_numbers_and_revisions_and_returns_all_pages_sl6_2(she
             "pageRevisions": revisions,
         })
         assert result["files"] == [f"{stem}.dxf", f"{stem}.pdf", "sheets.json"]
-        assert result["assignment"] == {"format": 1, "pages": expected}
+        assert result["assignment"] == {"format": 1, "paperSize": "archD", "pages": expected}
         if assignment is not None:
-            assert result["assignment"] == assignment
+            assert result["assignment"] == {**assignment, "paperSize": "archD"}
         printed = next(page for page in expected if page["roomIds"] == sent)
         assert result["pages"] == [{**printed, "file": stem}]
         assert result["flags"] == flags
@@ -410,3 +411,42 @@ def test_offers_greedy_and_tail_filled_arrangements_without_specs_sl5_6():
     assert options[0] == (Arrangement(((0, 1, 2, 3), (4,))), (32.5, 15.875))
     assert (Arrangement(((0, 3, 4), (1, 2))), (18.5, 19.875)) in options
     assert all(arrangement.spec == "above" for arrangement, _ in options)
+
+
+@pytest.mark.parametrize("cases", [[
+    ([(6.5, 6), (6.5, 6)], [(1, -3.8125, 5.0625), (2, -3.8125, 5.0625)], []),
+    ([(7, 1)], [(1, -3.8125, 5.0625)], [(0, 1, "tooBig")]),
+]])
+def test_packs_letter_rooms_and_isolates_blocks_wider_than_the_drawable_area_sl7_2(cases):
+    template = SHEET_TEMPLATES["letter"]
+    for sizes, expected, flags in cases:
+        assert pack_blocks(sizes, template=template) == (expected, flags)
+        choices, placements, actual_flags = pack_pages([[size] for size in sizes], template=template)
+        assert choices == [0] * len(sizes)
+        assert placements == expected
+        assert actual_flags == flags
+        room_ids = [f"room-{index}" for index in range(len(sizes))]
+        pages, placed, kept_flags, _ = keep_pages(
+            [(1, room_ids)], [(room_id, [size], False, False) for room_id, size in zip(room_ids, sizes)],
+            template=template,
+        )
+        assert pages == [(page, [room_id]) for room_id, (page, _, _) in zip(room_ids, expected)]
+        assert [placed[room_id] for room_id in room_ids] == [(0, *position) for position in expected]
+        assert [(flag["roomId"], flag["page"]) for flag in kept_flags if flag["kind"] == "tooBig"] == [
+            (room_ids[index], page) for index, page, _ in flags
+        ]
+
+
+def test_returns_selected_paper_in_sheet_assignment_and_ignores_saved_paper_sl7_2(sheet_set_payload):
+    for paper in (None, "archD", "ledger", "letter"):
+        for saved in (None, {"format": 1, "paperSize": "archD", "pages": [
+            {"page": 1, "roomIds": ["pantry", "laundry"]},
+        ]}):
+            result = draw_sheets({**sheet_set_payload, "paperSize": paper, "assignment": saved})
+            assert result["assignment"]["paperSize"] == (paper or "archD")
+            with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
+                for page in result["pages"]:
+                    pdf = PdfReader(io.BytesIO(archive.read(f'{page["file"]}.pdf')))
+                    expected = {None: (2592, 1728), "archD": (2592, 1728),
+                                "ledger": (1224, 792), "letter": (612, 792)}[paper]
+                    assert (pdf.pages[0].mediabox.width, pdf.pages[0].mediabox.height) == expected

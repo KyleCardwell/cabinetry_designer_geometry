@@ -150,7 +150,7 @@ def test_title_text_squeezes_to_the_slot_with_a_half_width_minimum_sl1():
 
 
 def test_sheet_pdf_is_one_arch_d_page_with_title_block_notes_sl1(monkeypatch):
-    """Ignore the requested paper and omit renderer-added notes (SL1)."""
+    """Use the requested Arch D paper and omit renderer-added notes (SL1)."""
     original_save = PdfPages.savefig
     pages = []
 
@@ -163,7 +163,7 @@ def test_sheet_pdf_is_one_arch_d_page_with_title_block_notes_sl1(monkeypatch):
         return original_save(pdf, fig, **kwargs)
 
     monkeypatch.setattr(PdfPages, "savefig", save)
-    result = draw({**PAYLOAD, "paperSize": "letter", "room": {**PAYLOAD["room"], "revision": "ROOM NOTE"}})
+    result = draw({**PAYLOAD, "paperSize": "archD", "room": {**PAYLOAD["room"], "revision": "ROOM NOTE"}})
     with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
         reader = PdfReader(io.BytesIO(archive.read("drawings.pdf")))
     assert len(reader.pages) == len(pages) == 1
@@ -701,3 +701,62 @@ def test_tucks_specs_into_the_clear_plan_corner_sl5_6():
     assert layout.title_anchor == (15.25, -0.25)
     assert layout.inserts == {"P": (0, -10.40625)}
     assert (layout.width, layout.height) == (20, 10.65625)
+
+
+@pytest.mark.parametrize("paper, inches, top_line, date_x", [
+    ("ledger", (17, 11), ((-8.0625, 5.3125), (8.0625, 5.3125)), 7.8125),
+    ("letter", (8.5, 11), ((-3.8125, 5.3125), (3.8125, 5.3125)), 3.5625),
+])
+def test_draws_small_sheet_templates_at_plot_scale_with_fitted_logo_sl7_2(
+    paper, inches, top_line, date_x, monkeypatch,
+):
+    from ezdxf import bbox
+
+    original_save = PdfPages.savefig
+    saved = []
+
+    def save(pdf, fig, **kwargs):
+        result = original_save(pdf, fig, **kwargs)
+        assert tuple(fig.get_size_inches()) == inches
+        assert fig.axes[0].get_xlim() == pytest.approx((-inches[0] * 12, inches[0] * 12))
+        assert fig.axes[0].get_ylim() == pytest.approx((-132, 132))
+        assert fig.texts == []
+        saved.append(fig)
+        return result
+
+    monkeypatch.setattr(PdfPages, "savefig", save)
+    revisions = [f"R{n}" for n in range(20)]
+    result = draw({
+        **PAYLOAD, "paperSize": paper, "plotScale": 24, "plan": None,
+        "elevations": [{**PAYLOAD["elevations"][0], "length": 1000}],
+        "sheet": {**SHEET, "date": "12/03/26", "jobTitle": "Tingey Residence",
+                  "jobAddress": "123 Main Street", "page": "1", "revisions": revisions,
+                  "logoSvg": '<svg xmlns="http://www.w3.org/2000/svg"><rect width="160" height="30"/></svg>'},
+    })
+    with ZipFile(io.BytesIO(base64.b64decode(result["zip_base64"]))) as archive:
+        doc = ezdxf.read(io.StringIO(archive.read("sheet-1.dxf").decode()))
+        pdf = PdfReader(io.BytesIO(archive.read("drawings.pdf")))
+    assert len(pdf.pages) == len(saved) == 1
+    assert (float(pdf.pages[0].mediabox.width), float(pdf.pages[0].mediabox.height)) == (
+        inches[0] * 72, inches[1] * 72,
+    )
+    lines = list(doc.modelspace().query('LINE[layer=="BORDER"]'))
+    assert len(lines) == 19
+    assert len(doc.modelspace().query('ARC[layer=="BORDER"]')) == 16
+    assert any(tuple(line.dxf.start) == (*[v * 24 for v in top_line[0]], 0)
+               and tuple(line.dxf.end) == (*[v * 24 for v in top_line[1]], 0) for line in lines)
+    texts = {entity.dxf.text: entity for entity in doc.modelspace().query('TEXT[layer=="TITLE"]')}
+    assert tuple(texts["12/03/26"].dxf.align_point) == pytest.approx((date_x * 24, -4.3573 * 24, 0))
+    assert texts["12/03/26"].dxf.height == pytest.approx(.14 * 24)
+    assert texts["TINGEY RESIDENCE"].dxf.style == TITLE_STYLE
+    assert texts["TINGEY RESIDENCE"].dxf.height == pytest.approx(.15 * 24)
+    assert [text for text in texts if text in revisions] == revisions[-16:]
+    for n, text in enumerate(revisions[-16:]):
+        assert tuple(texts[text].dxf.align_point) == pytest.approx((date_x * 24, (4.8594 - .1875 * n) * 24, 0))
+    logo = bbox.extents(doc.blocks["LOGO"])
+    assert ((logo.extmin.x + logo.extmax.x) / 48, (logo.extmin.y + logo.extmax.y) / 48) == pytest.approx((date_x - .125, 0))
+    assert logo.size.x / 24 == pytest.approx(.4375)
+    assert logo.size.y / 24 <= 2.375
+    # The room extends beyond the paper: it must not move or shrink the PDF view.
+    assert doc.header["$EXTMAX"][0] > inches[0] * 12
+    assert all(insert.dxf.xscale == insert.dxf.yscale == 1 for insert in doc.modelspace().query("INSERT"))
