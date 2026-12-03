@@ -13,7 +13,7 @@ from pypdf import PdfReader
 from src.drawing.bundle import draw_sheets, room_sheet_views, sheet_file_stem
 from src.drawing.models import DrawingPayload, SheetSetPayload
 from src.drawing.sheet import (
-    Arrangement, BlockItem, block_dividers, pack_blocks, pack_pages, room_block_options,
+    Arrangement, BlockItem, block_dividers, keep_pages, pack_blocks, pack_pages, room_block_options,
 )
 from tests.test_sheet import PAYLOAD, SHEET
 
@@ -84,6 +84,62 @@ def test_chooses_room_layouts_per_page_in_room_order_sl5_2(options, choices, pla
     for actual, expected in zip(actual_placements, placements, strict=True):
         assert actual == pytest.approx(expected)
     assert actual_flags == flags
+
+
+@pytest.mark.parametrize("cases", [[
+    (
+        [(1, ["A"]), (2, ["B"])], [("A", "H", False), ("B", "S", False), ("N", "S", False)],
+        [(1, ["A"]), (2, ["B", "N"])], [], {2},
+        {"A": (0, 1, -17.5, 11.5), "B": (0, 2, -17.5, 11.5), "N": (0, 2, -1.5, 11.5)},
+    ),
+    (
+        [(1, ["A"])], [("A", "H", False), ("N", "H", False)],
+        [(1, ["A"]), (2, ["N"])], [], {2},
+        {"A": (0, 1, -17.5, 11.5), "N": (0, 2, -17.5, 11.5)},
+    ),
+    (
+        [(1, ["A", "B"]), (2, ["C"])], [("A", "H", True), ("B", "H", False), ("C", "S", False)],
+        [(1, ["B"]), (2, ["C"]), (3, ["A"])],
+        [{"kind": "moved", "roomId": "A", "page": 3, "from": 1}], {1, 3},
+        {"A": (0, 3, -17.5, 11.5), "B": (0, 1, -17.5, 11.5), "C": (0, 2, -17.5, 11.5)},
+    ),
+    (
+        [(1, ["A", "B"]), (2, ["C"])], [("A", "H", False), ("B", "H", False), ("C", "S", False)],
+        [(1, ["A"]), (2, ["C"]), (3, ["B"])],
+        [{"kind": "moved", "roomId": "B", "page": 3, "from": 1}], {1, 3},
+        {"A": (0, 1, -17.5, 11.5), "B": (0, 3, -17.5, 11.5), "C": (0, 2, -17.5, 11.5)},
+    ),
+    (
+        [(1, ["A"]), (2, [])], [("A", "S", False), ("N", "S", False)],
+        [(1, ["A"]), (2, []), (3, ["N"])],
+        [{"kind": "emptyPage", "roomId": None, "page": 2}], {3},
+        {"A": (0, 1, -17.5, 11.5), "N": (0, 3, -17.5, 11.5)},
+    ),
+    (
+        [(1, ["A", "B"])], [("A", "T", True), ("B", "S", False)],
+        [(1, ["B"]), (2, ["A"])],
+        [{"kind": "moved", "roomId": "A", "page": 2, "from": 1},
+         {"kind": "tooBig", "roomId": "A", "page": 2}], {1, 2},
+        {"A": (0, 2, -17.5, 11.5), "B": (0, 1, -17.5, 11.5)},
+    ),
+    (
+        [(1, ["A"])], [("A", "T", False)], [(1, ["A"])],
+        [{"kind": "tooBig", "roomId": "A", "page": 1}], set(),
+        {"A": (0, 1, -17.5, 11.5)},
+    ),
+    (
+        [(1, ["X"]), (2, ["B"])], [("B", "S", False), ("N", "S", False)],
+        [(1, ["X"]), (2, ["B", "N"])], [], {2},
+        {"B": (0, 2, -17.5, 11.5), "N": (0, 2, -1.5, 11.5)},
+    ),
+]])
+def test_keeps_saved_pages_and_moves_overflow_in_room_order_sl6_2(cases):
+    """Place the hand-checked saved assignments and report page changes (SL6.2)."""
+    sizes = {"S": (15, 10), "H": (30, 12), "T": (30, 24)}
+    for saved, sent, pages, flags, changed_pages, placements in cases:
+        assert keep_pages(saved, [(room_id, [sizes[size]], changed) for room_id, size, changed in sent]) == (
+            pages, placements, flags, changed_pages,
+        )
 
 
 @pytest.mark.parametrize("sizes, expected, flags, dividers", [

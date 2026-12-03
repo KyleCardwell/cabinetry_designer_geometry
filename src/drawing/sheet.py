@@ -164,6 +164,30 @@ def block_dividers(
     return lines
 
 
+def _fit_page(
+    options: list[list[tuple[float, float]]],
+) -> tuple[tuple[int, ...], list[tuple[int, float, float]]] | None:
+    """Choose the best layouts fitting one page, with the packer's room limit."""
+    if len(options) > PAGE_ROOM_LIMIT:
+        return None
+    if not options:
+        return (), []
+    rooms = options
+    best_key, best_fit = None, None
+    for indexes in product(*(range(len(room)) for room in rooms)):
+        sizes = [room[choice] for room, choice in zip(rooms, indexes)]
+        packed, packed_flags = pack_blocks(sizes)
+        if packed_flags or any(number != 1 for number, _, _ in packed):
+            continue
+        used_height = DRAWABLE_TOP - min(
+            top - height for (_, _, top), (_, height) in zip(packed, sizes)
+        )
+        key = (sum(indexes), used_height, indexes)
+        if best_key is None or key < best_key:
+            best_key, best_fit = key, (indexes, packed)
+    return best_fit
+
+
 def pack_pages(
     options: list[list[tuple[float, float]]],
 ) -> tuple[list[int], list[tuple[int, float, float]], list[tuple[int, int, str]]]:
@@ -174,18 +198,7 @@ def pack_pages(
         best = None
         for count in range(1, min(PAGE_ROOM_LIMIT, len(options) - index) + 1):
             rooms = options[index:index + count]
-            best_key, best_fit = None, None
-            for indexes in product(*(range(len(room)) for room in rooms)):
-                sizes = [room[choice] for room, choice in zip(rooms, indexes)]
-                packed, packed_flags = pack_blocks(sizes)
-                if packed_flags or any(number != 1 for number, _, _ in packed):
-                    continue
-                used_height = DRAWABLE_TOP - min(
-                    top - height for (_, _, top), (_, height) in zip(packed, sizes)
-                )
-                key = (sum(indexes), used_height, indexes)
-                if best_key is None or key < best_key:
-                    best_key, best_fit = key, (indexes, packed)
+            best_fit = _fit_page(rooms)
             if best_fit is None:
                 break
             best = best_fit
@@ -201,6 +214,95 @@ def pack_pages(
             index += len(indexes)
         page += 1
     return choices, placements, flags
+
+
+def keep_pages(
+    saved: list[tuple[int, list[str]]],
+    sent: list[tuple[str, list[tuple[float, float]], bool]],
+) -> tuple[
+    list[tuple[int, list[str]]], dict[str, tuple[int, int, float, float]],
+    list[dict[str, str | int | None]], set[int],
+]:
+    """Keep valid saved assignments and return pages, placements, flags and changes.
+
+    Placements map sent room IDs to (choice, page, left, top), in paper inches.
+    Unsent pages pass through; empty saved pages remain reserved. Inputs are
+    assumed valid and are never mutated.
+    """
+    pages = [(page, list(room_ids)) for page, room_ids in saved]
+    rooms = {room_id: (options, changed) for room_id, options, changed in sent}
+    origins = {room_id: page for page, room_ids in saved for room_id in room_ids}
+    placed, too_big, queue = {}, set(), []
+
+    def fit(room_ids):
+        return _fit_page([rooms[room_id][0] for room_id in room_ids])
+
+    def place(page, room_ids, fitted):
+        choices, positions = fitted
+        for room_id, choice, (_, left, top) in zip(room_ids, choices, positions):
+            placed[room_id] = (choice, page, left, top)
+
+    for index, (page, room_ids) in enumerate(pages):
+        if not room_ids or room_ids[0] not in rooms:
+            continue
+        fitted = fit(room_ids)
+        if fitted is not None:
+            place(page, room_ids, fitted)
+            continue
+        kept = set()
+        for room_id in sorted(room_ids, key=lambda room_id: rooms[room_id][1]):
+            candidates = [candidate for candidate in room_ids if candidate in kept or candidate == room_id]
+            candidate_fit = fit(candidates)
+            if candidate_fit is not None:
+                kept.add(room_id)
+                fitted = candidate_fit
+        if kept:
+            kept_ids = [room_id for room_id in room_ids if room_id in kept]
+            place(page, kept_ids, fitted)
+        else:
+            kept_ids = room_ids[:1]
+            placed[room_ids[0]] = (0, page, DRAWABLE_LEFT, DRAWABLE_TOP)
+            too_big.add(room_ids[0])
+        pages[index] = (page, kept_ids)
+        queue.extend(room_id for room_id in room_ids if room_id not in kept_ids)
+
+    new_rooms = [room_id for room_id, _, _ in sent if room_id not in origins]
+    for index, room_id in enumerate(new_rooms):
+        if not pages or not pages[-1][1]:
+            queue.extend(new_rooms[index:])
+            break
+        page, room_ids = pages[-1]
+        fitted = fit([*room_ids, room_id])
+        if fitted is None:
+            queue.extend(new_rooms[index:])
+            break
+        room_ids.append(room_id)
+        place(page, room_ids, fitted)
+
+    choices, positions, packed_flags = pack_pages([rooms[room_id][0] for room_id in queue])
+    last_saved = saved[-1][0] if saved else 0
+    for room_id, choice, (page, left, top) in zip(queue, choices, positions):
+        page += last_saved
+        if not pages or pages[-1][0] != page:
+            pages.append((page, []))
+        pages[-1][1].append(room_id)
+        placed[room_id] = (choice, page, left, top)
+    too_big.update(queue[index] for index, _, _ in packed_flags)
+
+    flags = [{"kind": "emptyPage", "roomId": None, "page": page}
+             for page, room_ids in pages if not room_ids]
+    changed_pages = set()
+    for room_id, (_, page, _, _) in placed.items():
+        origin = origins.get(room_id)
+        if origin != page:
+            changed_pages.add(page)
+            if origin is not None:
+                changed_pages.add(origin)
+                flags.append({"kind": "moved", "roomId": room_id, "page": page, "from": origin})
+        if room_id in too_big:
+            flags.append({"kind": "tooBig", "roomId": room_id, "page": page})
+    flags.sort(key=lambda flag: flag["page"])
+    return pages, placed, flags, changed_pages
 
 
 def _grid_box(
