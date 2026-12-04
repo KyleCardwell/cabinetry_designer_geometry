@@ -17,8 +17,9 @@ from src.drawing.bundle import draw, room_sheet_views
 from src.drawing.models import DrawingPayload, PayloadDetail, PayloadSheet
 from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
-    Arrangement, BlockItem, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
-    detail_size, loosen_room, room_block_options, spec_box_size, spec_header_size, view_cells,
+    Arrangement, BlockItem, DetailGroup, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
+    detail_group_shapes, detail_group_size, detail_size, loosen_room, room_block_options,
+    spec_box_size, spec_header_size, view_cells,
 )
 from src.dxf.writer import (
     TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
@@ -936,7 +937,8 @@ def test_room_title_is_centred_over_the_box_beside_details_dt1():
     sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [{**_toe_kick_detail(), "subtitle": "TBD"}]})
     doc = make_sheet_doc([], sheet, 24, room_name="Kitchen")
     layout = layout_room_block([], (-420, 276), 793.5, 24,
-                               spec_size=spec_header_size(sheet.spec, 24))
+                               spec_size=spec_box_size(sheet.spec, 24),
+                               details=[tuple(value * 24 for value in detail_size(sheet.spec.details[0]))])
     title, = [e for e in doc.modelspace().query('TEXT[layer=="TITLE"]') if e.dxf.text == "KITCHEN"]
     alignment, anchor, _ = title.get_placement()
     assert alignment == TextEntityAlignment.CENTER
@@ -972,3 +974,133 @@ def test_detail_payload_rejects_open_parts_invalid_windows_and_limits_dt1():
             PayloadDetail(**value)
     with pytest.raises(ValidationError):
         PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail] * 13})
+
+
+@pytest.mark.parametrize("count, expected", [
+    (1, [(1,)]),
+    (3, [(3,), (2, 1), (1, 1, 1)]),
+    (4, [(4,), (2, 2), (1, 1, 1, 1)]),
+    (5, [(5,), (2, 2, 1), (3, 2), (1, 1, 1, 1, 1)]),
+])
+def test_detail_groups_offer_ordered_deduplicated_shapes_dt1_2(count, expected):
+    assert detail_group_shapes(count) == expected
+
+
+def test_detail_rows_are_centred_with_horizontal_and_vertical_gaps_dt1_2():
+    assert detail_group_size([(2.6, 2.9375)] * 3, (2, 1)) == pytest.approx((5.7, 6.25))
+
+
+def _detail_room_items(sizes):
+    scale = 24
+    return [BlockItem(str(index), "plan" if len(sizes) > 1 and index == 0 else "elevation",
+                      str(index), (0, 0), (width * scale, height * scale),
+                      frozenset((col, row) for col in range(round(width / .25))
+                                for row in range(round(height / .25))))
+            for index, (width, height) in enumerate(sizes)]
+
+
+@pytest.mark.parametrize("sizes, count, places, rows", [
+    ([(20, 8)], 1, ("right",), ((1,),)),
+    ([(7, 5), (9, 8)], 1, ("header",), ((1,),)),
+    ([(6, 5), (11, 8)], 1, ("tucked",), ((1,),)),
+    ([(30, 8)], 3, ("right",), ((3,),)),
+    ([(16, 8)], 2, ("left", "right"), ((1,), (1,))),
+    ([(12, 6), (20, 8)], 3, ("tucked",), None),
+])
+def test_details_choose_the_smallest_block_and_keep_the_box_centred_dt1_2(sizes, count, places, rows):
+    scale = 24
+    items = _detail_room_items(sizes)
+    box = (5.5 * scale, 2 * scale)
+    details = [(2.6 * scale, 2.9375 * scale)] * count
+    arrangement = Arrangement(tuple((index,) for index in range(len(items))))
+    # Measure options and replay their stored choice at a translated drawing origin.
+    options = room_block_options(items, scale, box, details=details)
+    chosen, measured = next(option for option in options if option[0].rows == arrangement.rows
+                            and option[0].spec == "above")
+    assert tuple(group.place for group in chosen.details) == places
+    if rows is not None:
+        assert tuple(group.rows for group in chosen.details) == rows
+    else:
+        assert chosen.details[0].rows in ((1, 1, 1), (2, 1))
+    layout = layout_room_block(items, (0, 0), 793.5, scale, box, chosen, details=details)
+    automatic = layout_room_block(items, (0, 0), 793.5, scale, box, arrangement, details=details)
+    assert automatic == layout
+    translated = layout_room_block(items, (-420, 276), 793.5, scale, box, chosen, details=details)
+    assert (layout.width / scale, layout.height / scale) == pytest.approx(measured)
+    for origin, at in zip(layout.details, translated.details):
+        assert at == pytest.approx((origin[0] - 420, origin[1] + 276))
+    plain = layout_room_block(items, (0, 0), 793.5, scale, box, arrangement)
+    if places == ("header",):
+        header = layout_room_block(items, (0, 0), 793.5, scale,
+                                   spec_header_size(box, scale, details), arrangement)
+        assert (layout.width, layout.height) == (header.width, header.height)
+    else:
+        assert layout.spec_origin == plain.spec_origin
+        assert layout.title_anchor[0] == pytest.approx(sizes[-1][0] * scale / 2)
+        assert layout.width == plain.width
+    if "tucked" in places:
+        assert (layout.width, layout.height) == (plain.width, plain.height)
+        plan = items[0]
+        plan_right = layout.inserts[plan.name][0] + plan.high[0]
+        assert layout.details[0][0] >= plan_right + .5 * scale
+        plan_top = layout.inserts[plan.name][1] + plan.high[1]
+        if count == 1:
+            assert plan_top >= layout.details[0][1] > plan_top - sizes[0][1] * scale
+        elif chosen.details[0].rows == (2, 1):
+            a, b, c = layout.details
+            assert b[0] - a[0] == pytest.approx(3.1 * scale)
+            assert c[0] == pytest.approx((a[0] + b[0]) / 2)
+            assert a[1] - c[1] == pytest.approx(3.3125 * scale)
+        else:
+            assert len({x for x, _ in layout.details}) == 1
+            assert [layout.details[i][1] - layout.details[i + 1][1] for i in range(2)] == pytest.approx(
+                [3.3125 * scale] * 2)
+        assert loosen_room(items, scale, box, chosen) == 0
+        assert layout_room_block(items, (0, 0), 793.5, scale, box, chosen,
+                                 spread_width=layout.width + 48, details=details) == layout
+    elif places == ("right",):
+        assert layout.details[0] == pytest.approx((layout.spec_origin[0] + box[0] + .5 * scale,
+                                                  layout.spec_origin[1]))
+        assert layout.inserts[items[0].name][1] + items[0].high[1] == pytest.approx(
+            layout.spec_origin[1] - 2.9375 * scale - .5 * scale)
+    elif places == ("left", "right"):
+        assert [x / scale for x, _ in layout.details] == pytest.approx([2.15, 11.25])
+
+
+def test_drawing_centres_the_room_title_on_the_box_with_a_detail_to_its_right_dt1_2():
+    sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [_toe_kick_detail()]})
+    item, = _detail_room_items([(20, 8)])
+    view = create_dxf_document()
+    view.modelspace().add_line((0, 0), item.high)
+    doc = make_sheet_doc([(item, view)], sheet, 24, room_name="Kitchen")
+    texts = list(doc.modelspace().query('TEXT[layer=="TITLE"]'))
+    title, = [text for text in texts if text.dxf.text == "KITCHEN"]
+    caption, = [text for text in texts if text.dxf.text == "Toe Kick Detail"]
+    align, anchor, _ = title.get_placement()
+    assert align == TextEntityAlignment.CENTER
+    assert anchor.x == pytest.approx(-420 + 10 * 24)
+    _, caption_at, _ = caption.get_placement()
+    assert caption_at.x > anchor.x + spec_box_size(sheet.spec, 24)[0] / 2
+
+
+def test_spreading_recentres_the_box_and_keeps_side_groups_half_an_inch_away_dt1_2():
+    items = _detail_room_items([(7, 8), (7, 8)])
+    box = (132, 48)
+    for place in ("right", "left", "wide_right", "wide_left"):
+        count = 3 if place.startswith("wide_") else 1
+        details = [(2.6 * 24, 2.9375 * 24)] * count
+        arrangement = Arrangement(((0, 1),), details=(DetailGroup(place, count, (count,)),))
+        tight = layout_room_block(items, (0, 0), 793.5, 24, box, arrangement, details=details)
+        capacity = loosen_room(items, 24, box, arrangement) * 24
+        spread = layout_room_block(items, (0, 0), 793.5, 24, box, arrangement,
+                                   spread_width=tight.width + capacity, details=details)
+        assert tight.width < spread.width <= tight.width + capacity
+        view_left = spread.inserts["0"][0]
+        view_right = spread.inserts["1"][0] + items[1].high[0]
+        assert spread.spec_origin[0] + box[0] / 2 == pytest.approx((view_left + view_right) / 2)
+        assert spread.title_anchor[0] == pytest.approx((view_left + view_right) / 2)
+        if place.endswith("right"):
+            assert spread.details[0][0] - spread.spec_origin[0] - box[0] == pytest.approx(12)
+        else:
+            group_width, _ = detail_group_size(details, (count,), 24)
+            assert spread.spec_origin[0] - spread.details[0][0] - group_width == pytest.approx(12)
