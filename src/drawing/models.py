@@ -689,7 +689,10 @@ class PayloadDetailDim(BaseModel):
 
 
 class PayloadDetail(BaseModel):
-    """A clipped section drawing and its title, placed beside the spec box (DT1)."""
+    """A clipped section drawing and its title, placed beside the spec box (DT1).
+
+    Optional unknownAt marks an unknown shape at section inches inside the window (DT2).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -701,6 +704,16 @@ class PayloadDetail(BaseModel):
     lines: list[PayloadDetailLine] = Field(max_length=8)
     labels: list[PayloadDetailLabel] = Field(max_length=8)
     dims: list[PayloadDetailDim] = Field(max_length=6)
+    unknownAt: tuple[float, float] | None = None
+
+    @model_validator(mode="after")
+    def check_unknown_at(self):
+        if self.unknownAt is not None:
+            x, y = self.unknownAt
+            if not (self.window.minX <= x <= self.window.maxX
+                    and self.window.minY <= y <= self.window.maxY):
+                raise ValueError("Detail unknownAt must be inside the window")
+        return self
 
 
 class PayloadSheetSpec(BaseModel):

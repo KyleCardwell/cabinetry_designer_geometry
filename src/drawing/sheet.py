@@ -1326,6 +1326,10 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
             leader_y = y
         msp.add_lwpolyline([(leader_x, leader_y, 0.3), (*point(*label.target), 0)],
                            format="xyb", dxfattribs={"layer": "SPEC"})
+    if detail.unknownAt is not None:
+        msp.add_text("?", dxfattribs={
+            "layer": "SPEC", "style": TEXT_STYLE, "height": 3 / 16 * plot_scale, "color": 1,
+        }).set_placement(point(*detail.unknownAt), align=TextEntityAlignment.MIDDLE_CENTER)
     for dim in detail.dims:
         p1, p2 = point(*dim.p1), point(*dim.p2)
         base = point(dim.p1[0], dim.at) if dim.angle == 0 else point(dim.at, dim.p1[1])

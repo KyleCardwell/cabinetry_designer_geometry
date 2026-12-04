@@ -904,6 +904,30 @@ def test_detail_draws_clipped_parts_fill_leaders_and_section_dimensions_dt1():
     assert subtitle.dxf.height == 1 / 8 * 24
 
 
+@pytest.mark.parametrize("unknown_at", [None, (22, 2)], ids=["omitted", "unknown"])
+def test_detail_marks_unknown_shapes_at_the_section_point_dt2(unknown_at):
+    detail = _toe_kick_detail()
+    baseline_size = detail_size(PayloadDetail(**detail))
+    if unknown_at is not None:
+        detail["unknownAt"] = unknown_at
+    sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail]})
+    assert detail_size(sheet.spec.details[0]) == baseline_size
+    msp = make_sheet_doc([], sheet, 24).modelspace()
+    markers = [e for e in msp.query("TEXT") if e.dxf.text == "?"]
+    if unknown_at is None:
+        assert sheet.spec.details[0].unknownAt is None
+        assert not markers
+    else:
+        marker, = markers
+        assert marker.dxf.layer == "SPEC" and marker.dxf.color == 1
+        assert marker.dxf.style == TEXT_STYLE and marker.dxf.height == 4.5
+        alignment, at, _ = marker.get_placement()
+        assert alignment == TextEntityAlignment.MIDDLE_CENTER
+        label, = [e for e in msp.query('TEXT[layer=="SPEC"]') if e.dxf.text == "TOE KICK"]
+        _, label_at, _ = label.get_placement()
+        assert tuple(at)[:2] == pytest.approx((label_at.x + (22 - 19.25) * 6, label_at.y))
+
+
 def test_detail_label_leads_from_below_the_text_centre_dt1_1():
     detail = _toe_kick_detail()
     detail["labels"][1]["leader"] = "below"
@@ -972,6 +996,7 @@ def test_detail_payload_rejects_open_parts_invalid_windows_and_limits_dt1():
         {**detail, "parts": [{"loop": {**_rectangle(0, 0, 1, 1), "closed": False}, "fill": "grey"}]},
         *[{**detail, "window": {**detail["window"], key: value}} for key, value in
           [("maxX", 18), ("maxX", 17), ("maxY", 0), ("maxY", -1)]],
+        *[{**detail, "unknownAt": at} for at in [(30, 2), (17, 2), (22, -1), (22, 10)]],
         {**detail, "kind": "unknown"},
         {**detail, "title": ""}, {**detail, "title": "X" * 41},
         {**detail, "subtitle": "X" * 61},
@@ -990,6 +1015,8 @@ def test_detail_payload_rejects_open_parts_invalid_windows_and_limits_dt1():
     for value in invalid:
         with pytest.raises(ValidationError):
             PayloadDetail(**value)
+    for at in (None, (18, 0), (18, 9), (26.3125, 0), (26.3125, 9)):
+        assert PayloadDetail(**{**detail, "unknownAt": at}).unknownAt == at
     with pytest.raises(ValidationError):
         PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail] * 13})
 
