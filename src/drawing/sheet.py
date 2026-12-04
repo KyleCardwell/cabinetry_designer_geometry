@@ -1023,9 +1023,14 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
             "layer": "SPEC", "style": TEXT_STYLE, "height": 3 / 32 * plot_scale,
         }).set_placement((x, y), align=(TextEntityAlignment.MIDDLE_RIGHT if label.align == "right"
                                        else TextEntityAlignment.MIDDLE_LEFT))
-        leader_x = (text_left - 1 / 32 * plot_scale if label.target[0] < label.at[0]
-                    else text_left + text_width + 1 / 32 * plot_scale)
-        msp.add_lwpolyline([(leader_x, y, 0.3), (*point(*label.target), 0)],
+        if label.leader == "below":
+            leader_x = text_left + text_width / 2
+            leader_y = y - (3 / 64 + 1 / 32) * plot_scale
+        else:
+            leader_x = (text_left - 1 / 32 * plot_scale if label.target[0] < label.at[0]
+                        else text_left + text_width + 1 / 32 * plot_scale)
+            leader_y = y
+        msp.add_lwpolyline([(leader_x, leader_y, 0.3), (*point(*label.target), 0)],
                            format="xyb", dxfattribs={"layer": "SPEC"})
     for dim in detail.dims:
         p1, p2 = point(*dim.p1), point(*dim.p2)

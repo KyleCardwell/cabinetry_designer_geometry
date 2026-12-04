@@ -903,6 +903,35 @@ def test_detail_draws_clipped_parts_fill_leaders_and_section_dimensions_dt1():
     assert subtitle.dxf.height == 1 / 8 * 24
 
 
+def test_detail_label_leads_from_below_the_text_centre_dt1_1():
+    detail = _toe_kick_detail()
+    detail["labels"][1]["leader"] = "below"
+    sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail]})
+    doc = make_sheet_doc([], sheet, 24)
+    msp = doc.modelspace()
+    labels = {e.dxf.text: e for e in msp.query('TEXT[layer=="SPEC"]')
+              if e.dxf.text in {label["text"] for label in detail["labels"]}}
+    leaders = [e for e in msp.query('LWPOLYLINE[layer=="SPEC"]')
+               if any(p[2] != 0 for p in e.get_points("xyb")) and not e.closed]
+    assert len(leaders) == 3
+    for label, leader in zip(detail["labels"], leaders):
+        text = labels[label["text"]]
+        _, at, _ = text.get_placement()
+        text_width = fonts.make_font(TEXT_FONT, 3 / 32).text_width(label["text"]) * 24
+        if label["text"] == "CABINET BOTTOM":
+            start = (at.x - text_width / 2, at.y - (3 / 64 + 1 / 32) * 24)
+        else:
+            text_left = at.x - text_width if label["align"] == "right" else at.x
+            start_x = text_left - .75 if label["target"][0] < label["at"][0] else text_left + text_width + .75
+            start = (start_x, at.y)
+        target = (at.x + (label["target"][0] - label["at"][0]) * 6,
+                  at.y + (label["target"][1] - label["at"][1]) * 6)
+        vertices = leader.get_points("xyb")
+        assert len(vertices) == 2
+        assert vertices[0] == pytest.approx((*start, .3))
+        assert vertices[1] == pytest.approx((*target, 0))
+
+
 def test_room_title_is_centred_over_the_box_beside_details_dt1():
     sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [{**_toe_kick_detail(), "subtitle": "TBD"}]})
     doc = make_sheet_doc([], sheet, 24, room_name="Kitchen")

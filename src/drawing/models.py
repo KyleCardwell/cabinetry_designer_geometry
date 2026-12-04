@@ -665,7 +665,7 @@ class PayloadDetailLine(BaseModel):
 
 
 class PayloadDetailLabel(BaseModel):
-    """Aligned section text with a curved leader to its target (DT1)."""
+    """Aligned section text with a curved leader from its end or below its centre (DT1.1)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -673,6 +673,7 @@ class PayloadDetailLabel(BaseModel):
     at: tuple[float, float]
     target: tuple[float, float]
     align: Literal["left", "right"]
+    leader: Literal["end", "below"] = "end"
 
 
 class PayloadDetailDim(BaseModel):
