@@ -3,7 +3,7 @@
 import logging
 from dataclasses import dataclass, replace
 from itertools import product
-from math import ceil, floor, pi, tan
+from math import ceil, floor, hypot, pi, tan
 from typing import Literal
 
 from ezdxf import bbox, xref
@@ -812,7 +812,7 @@ def choose_detail_groups(
     spec_size: tuple[float, float], details: list[tuple[float, float]],
     arrangement: Arrangement,
 ) -> tuple[DetailGroup, ...]:
-    """Score one/two ordered groups against the DT1 header fallback (DT1.2)."""
+    """Prefer groups near the spec box within 5% of the smallest block (DT1.3)."""
     n = len(details)
     header = (DetailGroup("header", n, (n,)),)
     if arrangement.spec != "above" or arrangement.pair is not None:
@@ -821,7 +821,7 @@ def choose_detail_groups(
     header_layout = _layout_room_views(items, (0, 0), max_width, plot_scale,
                                        spec_header_size(spec_size, plot_scale, details), arrangement)
     header_area = header_layout.width * header_layout.height
-    best, best_score = header, (header_area, 1, SPEC_TOP * plot_scale, 1, (0,), n)
+    valid = [(header_area, (1, 0, 1, (0,), n), header)]
     occupied_cache, spot_cache = {}, {}
 
     def variants(count):
@@ -869,10 +869,16 @@ def choose_detail_groups(
             resolved[index] = replace(group, x=spot[0], y=spot[1])
             placed.append((spot[0], -spot[1], *size))
         else:
-            score = (area, 0, max(-y for _, y, _, _ in placed), len(groups), ranks, split)
-            if score < best_score:
-                best, best_score = tuple(resolved), score
-    return best
+            box_x, box_y = layout.spec_origin
+            distance = max(hypot(
+                max(0, x - box_x - spec_size[0], box_x - x - w),
+                max(0, y - h - box_y, box_y - spec_size[1] - y),
+            ) for x, y, w, h in placed)
+            score = (0, distance, len(groups), ranks, split)
+            valid.append((area, score, tuple(resolved)))
+    min_area = min(area for area, _, _ in valid)
+    pool = [candidate for candidate in valid if candidate[0] <= min_area * 1.05]
+    return min(pool, key=lambda candidate: candidate[1])[2]
 
 
 def layout_room_block(

@@ -18,7 +18,7 @@ from src.drawing.models import DrawingPayload, PayloadDetail, PayloadSheet
 from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
     Arrangement, BlockItem, DetailGroup, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
-    detail_group_shapes, detail_group_size, detail_size, loosen_room, room_block_options,
+    choose_detail_groups, detail_group_shapes, detail_group_size, detail_size, loosen_room, room_block_options,
     spec_box_size, spec_header_size, view_cells,
 )
 from src.dxf.writer import (
@@ -997,6 +997,27 @@ def _detail_room_items(sizes):
                       frozenset((col, row) for col in range(round(width / .25))
                                 for row in range(round(height / .25))))
             for index, (width, height) in enumerate(sizes)]
+
+
+@pytest.mark.parametrize("room_height, place", [(24, "right"), (4, "tucked")])
+def test_details_stay_near_the_box_within_five_percent_of_the_smallest_block_dt1_3(room_height, place):
+    scale = 24
+    items = _detail_room_items([(20, 1), (6, 4), (20, room_height)])
+    box = (5.5 * scale, 2 * scale)
+    details = [(2.6 * scale, 2.9375 * scale)]
+    rows = ((0,), (1,), (2,))
+    plain = layout_room_block(items, (0, 0), 793.5, scale, box, Arrangement(rows))
+    tucked = layout_room_block(items, (0, 0), 793.5, scale, box,
+                               Arrangement(rows, details=(
+                                   DetailGroup("tucked", 1, (1,), 6.5 * scale, 4.5 * scale),)),
+                               details=details)
+    right = layout_room_block(items, (0, 0), 793.5, scale, box,
+                              Arrangement(rows, details=(DetailGroup("right", 1, (1,)),)),
+                              details=details)
+    assert (tucked.width, tucked.height) == (plain.width, plain.height)
+    assert (right.width * right.height <= tucked.width * tucked.height * 1.05) == (place == "right")
+    groups = choose_detail_groups(items, 793.5, scale, box, details, Arrangement(rows))
+    assert tuple(group.place for group in groups) == (place,)
 
 
 @pytest.mark.parametrize("sizes, count, places, rows", [
