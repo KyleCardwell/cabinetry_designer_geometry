@@ -19,7 +19,7 @@ from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
     Arrangement, BlockItem, DetailGroup, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
     choose_detail_groups, detail_group_shapes, detail_group_size, detail_size, loosen_room, room_block_options,
-    spec_box_size, spec_header_size, view_cells,
+    pack_blocks, spec_box_size, spec_header_size, spread_page, view_cells,
 )
 from src.dxf.writer import (
     TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
@@ -302,7 +302,7 @@ def test_sheet_bundle_draws_underlined_room_and_view_titles_sl3():
         y = anchor.y - .2 * height * 24
         assert tuple(line.dxf.start) == pytest.approx((left, y, 0))
         assert tuple(line.dxf.end) == pytest.approx((left + width, y, 0))
-    assert tuple(titles[0].dxf.insert) == (-143.25, 234, 0)
+    assert tuple(titles[0].dxf.insert) == (-143.25, 258, 0)
     for name in ("VIEW_PLAN", "VIEW_A"):
         assert not doc.blocks[name].query('TEXT[layer=="TEXT"]')
 
@@ -702,6 +702,18 @@ def test_tucks_specs_into_the_clear_plan_corner_sl5_6():
     assert layout.title_anchor == (15.25, -0.25)
     assert layout.inserts == {"P": (0, -10.40625)}
     assert (layout.width, layout.height) == (20, 10.65625)
+
+
+@pytest.mark.parametrize("cases", [[
+    ([(8, 6)], [11]),
+    ([(20, 6), (20, 6)], [11, 2.5]),
+    ([(8, 22.5)], [11.25]),
+]])
+def test_caps_first_shelf_gap_and_keeps_smaller_shares_dt3_1(cases):
+    for sizes, expected_tops in cases:
+        packed, _ = pack_blocks(sizes)
+        positions, _ = spread_page(sizes, packed, [0] * len(sizes))
+        assert [top for _, top in positions] == pytest.approx(expected_tops)
 
 
 def test_caps_spread_view_gaps_and_centres_shorter_rows_under_specs_sl7_4():

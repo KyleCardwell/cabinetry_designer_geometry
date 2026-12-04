@@ -41,6 +41,7 @@ VIEW_TITLE_DROP = 0.5
 VIEW_GAP = 0.5
 MAX_VIEW_GAP = 1.5
 MAX_SHELF_SPACE = 1.5
+FIRST_SHELF_SPACE = 0.5
 COLUMN_GAP = 1
 ROW_GAP = 0.75
 BLOCK_BOTTOM = 0.25
@@ -161,7 +162,7 @@ def spread_page(
     heights = [max(sizes[index][1] for index in shelf) for shelf in shelves.values()]
     free_h = template.drawable_height - sum(heights) - (len(shelves) - 1) * BLOCK_GAP
     space_y = min(max(0, free_h) / (len(shelves) + 1), MAX_SHELF_SPACE)
-    top = template.drawable_top - space_y
+    top = template.drawable_top - min(space_y, FIRST_SHELF_SPACE)
     for shelf, height in zip(shelves.values(), heights):
         free = max(0, template.drawable_width - sum(widths[index] for index in shelf)
                    - (len(shelf) - 1) * BLOCK_GAP)
