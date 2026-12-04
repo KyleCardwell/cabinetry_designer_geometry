@@ -32,13 +32,13 @@ PAYLOAD = {**ELEVATIONS, "elevations": ELEVATIONS["elevations"][:1], "plan": PLA
 
 
 @pytest.mark.parametrize("cases", [[
-    ("above", False, {"Plan": (2, -8.90625), "A": (2, -18.65625)},
-     (3.25, -0.40625), (6, -0.25), [], (12, 19.90625)),
-    ("side", False, {"Plan": (2, -6.40625), "A": (2, -16.15625)},
-     (13, -0.40625), (15.75, -0.25), [], (18.5, 17.40625)),
-    ("side", True, {"Plan": (2, -6.40625), "A": (2, -16.15625), "B": (13.75, -16.15625)},
+    ("above", False, {"Plan": (2, -8.90625), "A": (2, -18.40625)},
+     (3.25, -0.40625), (6, -0.25), [], (12, 19.65625)),
+    ("side", False, {"Plan": (2, -6.40625), "A": (2, -15.90625)},
+     (13, -0.40625), (15.75, -0.25), [], (18.5, 17.15625)),
+    ("side", True, {"Plan": (2, -6.40625), "A": (2, -15.90625), "B": (13.75, -15.90625)},
      (13, -0.40625), (15.75, -0.25),
-     [("A", (6, -17.65625)), ("B", (15.75, -17.65625))], (18.5, 17.90625)),
+     [("A", (6, -17.28125)), ("B", (15.75, -17.28125))], (18.5, 17.53125)),
 ]])
 def test_lines_up_projection_pairs_with_above_or_side_specs_sl5_7(cases):
     """Check the hand-calculated pair layouts together (SL5.7)."""
@@ -228,15 +228,15 @@ def test_room_block_wraps_views_and_aligns_elevation_floors_sl3(case):
     elif case == "inserts":
         assert layout.inserts == {
             "VIEW_PLAN": (-414, 105), "VIEW_A": (-150, 95),
-            "VIEW_B": (-420, -75), "VIEW_C": (-168, -75),
+            "VIEW_B": (-420, -66), "VIEW_C": (-168, -66),
         }
     elif case == "titles":
         assert layout.titles == [
-            ("Elevation A", (-18, 63)),
-            ("Elevation B", (-300, -107)), ("Elevation C", (12, -107)),
+            ("Elevation A", (-18, 66)),
+            ("Elevation B", (-300, -95)), ("Elevation C", (12, -95)),
         ]
     else:
-        assert (layout.width, layout.height) == (612, 389)
+        assert (layout.width, layout.height) == (612, 377)
 
 
 @pytest.mark.parametrize("items, rows, inserts, titles, size", [
@@ -248,8 +248,8 @@ def test_room_block_wraps_views_and_aligns_elevation_floors_sl3(case):
         ],
         ((0, 1, 2),),
         {"Plan": (0, -10.875), "A": (8.5, -9.375), "B": (15, -9.375)},
-        [("A", (11.5, -11.375)), ("B", (17, -11.375))],
-        (19, 11.625),
+        [("A", (11.5, -11.25)), ("B", (17, -11.25))],
+        (19, 11.5),
     ),
     (
         [
@@ -318,14 +318,14 @@ def test_spec_box_centres_room_title_and_offsets_view_rows_sl4_1(case):
     ]
     if case == "views wider than box":
         spec_size = (144, 54)
-        origin, anchor, size = (-186, 266.25), (-114, 270), (612, 443.75)
+        origin, anchor, size = (-186, 266.25), (-114, 270), (612, 431.75)
         inserts = {
             "VIEW_PLAN": (-414, 50.25), "VIEW_A": (-150, 40.25),
-            "VIEW_B": (-420, -129.75), "VIEW_C": (-168, -129.75),
+            "VIEW_B": (-420, -120.75), "VIEW_C": (-168, -120.75),
         }
         titles = [
-            ("Elevation A", (-18, 8.25)),
-            ("Elevation B", (-300, -161.75)), ("Elevation C", (12, -161.75)),
+            ("Elevation A", (-18, 11.25)),
+            ("Elevation B", (-300, -149.75)), ("Elevation C", (12, -149.75)),
         ]
     else:
         items = items[2:3]

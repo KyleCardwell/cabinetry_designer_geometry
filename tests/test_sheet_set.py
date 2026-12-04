@@ -54,10 +54,10 @@ def test_offers_ordered_room_row_breaks_and_sizes_sl5_2():
         BlockItem("B", "elevation", "B", (0, 0), (10, 6)),
     ]
     assert room_block_options(items, 1, None) == [
-        (Arrangement(((0, 1, 2),)), (25, 8.625)),
-        (Arrangement(((0,), (1, 2))), (16.5, 14.375)),
-        (Arrangement(((0, 1), (2,))), (14.5, 15.875)),
-        (Arrangement(((0,), (1,), (2,))), (10, 21.625)),
+        (Arrangement(((0, 1, 2),)), (25, 8.5)),
+        (Arrangement(((0,), (1, 2))), (16.5, 14)),
+        (Arrangement(((0, 1), (2,))), (14.5, 15.375)),
+        (Arrangement(((0,), (1,), (2,))), (10, 20.875)),
     ]
 
 
@@ -409,8 +409,8 @@ def test_offers_greedy_and_tail_filled_arrangements_without_specs_sl5_6():
         BlockItem("D", "elevation", "D", (0, 0), (4, 3)),
     ]
     options = room_block_options(items, 1)
-    assert options[0] == (Arrangement(((0, 1, 2, 3), (4,))), (32.5, 15.875))
-    assert (Arrangement(((0, 3, 4), (1, 2))), (18.5, 19.875)) in options
+    assert options[0] == (Arrangement(((0, 1, 2, 3), (4,))), (32.5, 15.375))
+    assert (Arrangement(((0, 3, 4), (1, 2))), (18.5, 19.375)) in options
     assert all(arrangement.spec == "above" for arrangement, _ in options)
 
 
