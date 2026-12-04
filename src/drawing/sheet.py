@@ -1317,6 +1317,9 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
         if label.leader == "below":
             leader_x = text_left + text_width / 2
             leader_y = y - (3 / 64 + 1 / 32) * plot_scale
+        elif label.leader == "above":
+            leader_x = point(*label.target)[0]
+            leader_y = y + (3 / 64 + 1 / 32) * plot_scale
         else:
             leader_x = (text_left - 1 / 32 * plot_scale if label.target[0] < label.at[0]
                         else text_left + text_width + 1 / 32 * plot_scale)

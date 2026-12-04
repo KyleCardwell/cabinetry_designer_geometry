@@ -933,6 +933,24 @@ def test_detail_label_leads_from_below_the_text_centre_dt1_1():
         assert vertices[1] == pytest.approx((*target, 0))
 
 
+def test_detail_label_leads_from_above_the_text_over_the_target_dt1_3_1():
+    detail = _toe_kick_detail()
+    label = {**detail["labels"][1], "at": [23, 2], "leader": "above"}
+    detail["labels"] = [label]
+    sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail]})
+    msp = make_sheet_doc([], sheet, 24).modelspace()
+    text, = [e for e in msp.query('TEXT[layer=="SPEC"]') if e.dxf.text == label["text"]]
+    _, at, _ = text.get_placement()
+    target = (at.x + (label["target"][0] - label["at"][0]) * 6,
+              at.y + (label["target"][1] - label["at"][1]) * 6)
+    leader, = [e for e in msp.query('LWPOLYLINE[layer=="SPEC"]')
+               if any(p[2] != 0 for p in e.get_points("xyb")) and not e.closed]
+    vertices = leader.get_points("xyb")
+    assert len(vertices) == 2
+    assert vertices[0] == pytest.approx((target[0], at.y + (3 / 64 + 1 / 32) * 24, .3))
+    assert vertices[1] == pytest.approx((*target, 0))
+
+
 def test_room_title_is_centred_over_the_box_beside_details_dt1():
     sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [{**_toe_kick_detail(), "subtitle": "TBD"}]})
     doc = make_sheet_doc([], sheet, 24, room_name="Kitchen")
