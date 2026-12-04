@@ -20,7 +20,7 @@ from .pdf import render_pdf
 from .plan_dxf import make_plan_doc
 from .sheet import (
     BlockItem, RoomBlock, block_dividers, make_sheet_doc, make_sheet_page,
-    keep_pages, loosen_room, pack_pages, room_block_options, spec_box_size, spread_page, view_cells,
+    keep_pages, loosen_room, pack_pages, room_block_options, spec_header_size, spread_page, view_cells,
 )
 from .sheet_templates import SHEET_TEMPLATES
 
@@ -74,7 +74,7 @@ def draw(payload: dict) -> dict:
     if model.sheet is not None:
         template = SHEET_TEMPLATES[model.paperSize or "archD"]
         views = room_sheet_views(model.room, model.plan, model.elevations, plot_scale)
-        spec_size = spec_box_size(model.sheet.spec, plot_scale) if model.sheet.spec is not None else None
+        spec_size = spec_header_size(model.sheet.spec, plot_scale) if model.sheet.spec is not None else None
         options = room_block_options([item for item, _ in views], plot_scale, spec_size, template=template)
         choices, placements, packed_flags = pack_pages([[size for _, size in options]], template=template)
         arrangement, size = options[choices[0]]
@@ -118,7 +118,7 @@ def draw_sheets(payload: dict) -> dict:
         views = room_sheet_views(room.room, room.plan, room.elevations, plot_scale,
                                  prefix=f"R{index}_")
         block = RoomBlock(views, room.room.name, room.spec)
-        spec_size = spec_box_size(room.spec, plot_scale) if room.spec is not None else None
+        spec_size = spec_header_size(room.spec, plot_scale) if room.spec is not None else None
         blocks.append(block)
         options.append(room_block_options(
             [item for item, _ in views], plot_scale, spec_size, template=template,
@@ -161,7 +161,7 @@ def draw_sheets(payload: dict) -> dict:
             sizes.append(size)
             placements.append((page, left, top))
             block = blocks[index]
-            spec_size = spec_box_size(block.spec, plot_scale) if block.spec is not None else None
+            spec_size = spec_header_size(block.spec, plot_scale) if block.spec is not None else None
             loosen.append(loosen_room([item for item, _ in block.views], plot_scale,
                                       spec_size, arrangement))
         top_lefts, widths = spread_page(sizes, placements, loosen, template=template)

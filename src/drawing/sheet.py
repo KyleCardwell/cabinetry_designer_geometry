@@ -10,7 +10,7 @@ from ezdxf import bbox, xref
 from ezdxf.document import Drawing
 from ezdxf.enums import TextEntityAlignment
 from ezdxf.fonts import fonts
-from shapely.geometry import Polygon, box
+from shapely.geometry import LineString, Polygon, box
 from shapely.ops import linemerge, unary_union
 
 from src.dxf.writer import (
@@ -20,7 +20,7 @@ from src.dxf.writer import (
 
 from .arcs import flatten_outline
 from .logo import add_logo
-from .models import PayloadDoorSketch, PayloadSheet, PayloadSheetSpec
+from .models import PayloadDetail, PayloadDoorSketch, PayloadSheet, PayloadSheetSpec
 from .sheet_templates import ARCH_D, SheetTemplate
 
 
@@ -920,6 +920,143 @@ def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, flo
     return width * plot_scale, height * plot_scale
 
 
+def _detail_span(detail: PayloadDetail) -> tuple[float, float]:
+    """Measure drawing bounds in paper inches relative to the window's left."""
+    left, right = 0, (detail.window.maxX - detail.window.minX) * 0.25
+    font = fonts.make_font(TEXT_FONT, 3 / 32)
+    for label in detail.labels:
+        x = (label.at[0] - detail.window.minX) * 0.25
+        width = font.text_width(label.text)
+        text_left = x - width if label.align == "right" else x
+        left, right = min(left, text_left), max(right, text_left + width)
+    return left, right
+
+
+def detail_size(detail: PayloadDetail) -> tuple[float, float]:
+    """Measure a detail including its labels and captions in paper inches (DT1)."""
+    left, right = _detail_span(detail)
+    width = max(right - left,
+                fonts.make_font(TITLE_FONT, VIEW_TITLE_HEIGHT).text_width(detail.title),
+                fonts.make_font(TEXT_FONT, 1 / 8).text_width(detail.subtitle))
+    height = (detail.window.maxY - detail.window.minY) * 0.25 + 3 / 8 + 1 / 16
+    if detail.subtitle:
+        height += 1 / 4
+    return width, height
+
+
+def spec_header_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, float]:
+    """Measure the spec box and the top-aligned row of section details (DT1)."""
+    width, height = spec_box_size(spec, plot_scale)
+    for detail in spec.details:
+        detail_width, detail_height = detail_size(detail)
+        width += (1 / 2 + detail_width) * plot_scale
+        height = max(height, detail_height * plot_scale)
+    return width, height
+
+
+def _detail_components(geometry, kind):
+    """Yield only the requested geometry type, including split clipping results."""
+    if geometry.is_empty:
+        return
+    if geometry.geom_type == kind:
+        yield geometry
+    else:
+        for component in getattr(geometry, "geoms", ()):
+            yield from _detail_components(component, kind)
+
+
+def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
+                 plot_scale: float) -> None:
+    """Draw section geometry clipped at open window edges, then annotations."""
+    width, _ = detail_size(detail)
+    span_left, span_right = _detail_span(detail)
+    window = detail.window
+    k = 0.25 * plot_scale
+    origin_x = left + ((width - (span_right - span_left)) / 2 - span_left) * plot_scale
+
+    def point(x, y):
+        return origin_x + (x - window.minX) * k, top + (y - window.maxY) * k
+
+    clip = box(window.minX, window.minY, window.maxX, window.maxY)
+    msp = doc.modelspace()
+    parts = [(part, list(_detail_components(
+        Polygon(flatten_outline(part.loop.points)[0]).intersection(clip), "Polygon",
+    ))) for part in detail.parts]
+    for part, polygons in parts:
+        if part.fill == "grey":
+            for polygon in polygons:
+                hatch = msp.add_hatch(color=9, dxfattribs={"layer": "SPEC"})
+                hatch.paths.add_polyline_path(
+                    [point(x, y) for x, y in polygon.exterior.coords], is_closed=True, flags=1,
+                )
+                for ring in polygon.interiors:
+                    hatch.paths.add_polyline_path(
+                        [point(x, y) for x, y in ring.coords], is_closed=True, flags=16,
+                    )
+    for _, polygons in parts:
+        segments = []
+        for polygon in polygons:
+            for ring in (polygon.exterior, *polygon.interiors):
+                coords = list(ring.coords)
+                segments.extend(
+                    (start, end) for start, end in zip(coords, coords[1:])
+                    if not any(abs(start[axis] - edge) <= 1e-6 and abs(end[axis] - edge) <= 1e-6
+                               for axis, edge in ((0, window.minX), (0, window.maxX),
+                                                  (1, window.minY), (1, window.maxY)))
+                )
+        if segments:
+            for line in _detail_components(linemerge(segments), "LineString"):
+                coords = list(line.coords)
+                msp.add_lwpolyline(
+                    [point(x, y) for x, y in (coords[:-1] if line.is_ring else coords)],
+                    close=line.is_ring, dxfattribs={"layer": "SPEC"},
+                )
+    for line in detail.lines:
+        for segment in _detail_components(LineString([line.start, line.end]).intersection(clip), "LineString"):
+            msp.add_line(point(*segment.coords[0]), point(*segment.coords[-1]), dxfattribs={"layer": "SPEC"})
+    font = fonts.make_font(TEXT_FONT, 3 / 32)
+    for label in detail.labels:
+        x, y = point(*label.at)
+        text_width = font.text_width(label.text) * plot_scale
+        text_left = x - text_width if label.align == "right" else x
+        msp.add_text(label.text, dxfattribs={
+            "layer": "SPEC", "style": TEXT_STYLE, "height": 3 / 32 * plot_scale,
+        }).set_placement((x, y), align=(TextEntityAlignment.MIDDLE_RIGHT if label.align == "right"
+                                       else TextEntityAlignment.MIDDLE_LEFT))
+        leader_x = (text_left - 1 / 32 * plot_scale if label.target[0] < label.at[0]
+                    else text_left + text_width + 1 / 32 * plot_scale)
+        msp.add_lwpolyline([(leader_x, y, 0.3), (*point(*label.target), 0)],
+                           format="xyb", dxfattribs={"layer": "SPEC"})
+    for dim in detail.dims:
+        p1, p2 = point(*dim.p1), point(*dim.p2)
+        base = point(dim.p1[0], dim.at) if dim.angle == 0 else point(dim.at, dim.p1[1])
+        override = msp.add_linear_dim(
+            base=base, p1=p1, p2=p2, angle=dim.angle, dimstyle=DIMSTYLE, text=dim.text,
+            override={"dimlfac": 1 / k, "dimtih": 1, "dimtoh": 1}, dxfattribs={"layer": "SPEC"},
+        )
+        override.render()
+        override.dimension.dxf.text = "<>"
+    title_y = top - ((window.maxY - window.minY) * 0.25 + 3 / 8) * plot_scale
+    center = left + width / 2 * plot_scale
+    _room_block_title(doc, detail.title, (center, title_y), VIEW_TITLE_HEIGHT, plot_scale,
+                      align=TextEntityAlignment.CENTER)
+    if detail.subtitle:
+        msp.add_text(detail.subtitle, dxfattribs={
+            "layer": "SPEC", "style": TEXT_STYLE, "height": 1 / 8 * plot_scale,
+            "color": 1 if detail.subtitle == "TBD" else 256,
+        }).set_placement((center, title_y - 1 / 4 * plot_scale), align=TextEntityAlignment.CENTER)
+
+
+def _draw_details(doc: Drawing, spec: PayloadSheetSpec,
+                  box_right_top: tuple[float, float], plot_scale: float) -> None:
+    """Place a single row of details after the specification box (DT1)."""
+    left, top = box_right_top
+    for detail in spec.details:
+        left += 1 / 2 * plot_scale
+        _draw_detail(doc, detail, left, top, plot_scale)
+        left += detail_size(detail)[0] * plot_scale
+
+
 def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
                    top_left: tuple[float, float], plot_scale: float) -> None:
     width, height = spec_box_size(spec, plot_scale)
@@ -1063,7 +1200,7 @@ def draw_room_block(
 ) -> None:
     """Draw one full-size room block at its top left in model inches."""
     max_width = template.drawable_width * plot_scale
-    spec_size = spec_box_size(spec, plot_scale) if spec is not None else None
+    spec_size = spec_header_size(spec, plot_scale) if spec is not None else None
     layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale,
                                spec_size=spec_size, arrangement=arrangement,
                                spread_width=spread_width)
@@ -1075,12 +1212,18 @@ def draw_room_block(
         loader.load_modelspace(target_layout=block, filter_fn=lambda e: e.dxf.layer != "FRAME")
         loader.execute()
         doc.modelspace().add_blockref(item.name, layout.inserts[item.name])
+    title_anchor = layout.title_anchor
+    if spec is not None and spec.details and layout.title_align == TextEntityAlignment.CENTER:
+        title_anchor = (layout.spec_origin[0] + spec_box_size(spec, plot_scale)[0] / 2,
+                        title_anchor[1])
     _room_block_title(
-        doc, room_name.upper(), layout.title_anchor,
+        doc, room_name.upper(), title_anchor,
         ROOM_TITLE_HEIGHT, plot_scale, align=layout.title_align,
     )
     if spec is not None:
         _draw_spec_box(doc, spec, layout.spec_origin, plot_scale)
+        _draw_details(doc, spec, (layout.spec_origin[0] + spec_box_size(spec, plot_scale)[0],
+                                  layout.spec_origin[1]), plot_scale)
     for title, anchor in layout.titles:
         _room_block_title(doc, title, anchor, VIEW_TITLE_HEIGHT, plot_scale,
                           align=TextEntityAlignment.CENTER)

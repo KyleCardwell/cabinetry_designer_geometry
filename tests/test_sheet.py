@@ -14,11 +14,11 @@ from pydantic import ValidationError
 from pypdf import PdfReader
 
 from src.drawing.bundle import draw, room_sheet_views
-from src.drawing.models import DrawingPayload, PayloadSheet
+from src.drawing.models import DrawingPayload, PayloadDetail, PayloadSheet
 from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
     Arrangement, BlockItem, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
-    loosen_room, room_block_options, spec_box_size, view_cells,
+    detail_size, loosen_room, room_block_options, spec_box_size, spec_header_size, view_cells,
 )
 from src.dxf.writer import (
     TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
@@ -434,9 +434,9 @@ def test_spec_box_draws_shop_outline_fill_ins_and_visible_sections_sl4_1(spec):
 def test_spec_payload_requires_all_fields_and_limits_values_and_door_lines_sl4_1():
     """Validate required specification keys, nullable sections and field limits (SL4.1)."""
     spec = {"wood": "", "finish": "", "doorDetail": [], "interiors": "", "drawers": ""}
-    assert PayloadSheet(**SHEET, spec=spec).spec.model_dump() == {**spec, "doorSketches": []}
+    assert PayloadSheet(**SHEET, spec=spec).spec.model_dump() == {**spec, "doorSketches": [], "details": []}
     nullable = {**spec, "interiors": None, "drawers": None}
-    assert PayloadSheet(**SHEET, spec=nullable).spec.model_dump() == {**nullable, "doorSketches": []}
+    assert PayloadSheet(**SHEET, spec=nullable).spec.model_dump() == {**nullable, "doorSketches": [], "details": []}
     invalid = [
         *[{key: value for key, value in spec.items() if key != missing} for missing in spec],
         *[{**spec, key: None} for key in ("wood", "finish", "doorDetail")],
@@ -782,3 +782,164 @@ def test_draws_small_sheet_templates_at_plot_scale_with_fitted_logo_sl7_2(
     # The room extends beyond the paper: it must not move or shrink the PDF view.
     assert doc.header["$EXTMAX"][0] > inches[0] * 12
     assert all(insert.dxf.xscale == insert.dxf.yscale == 1 for insert in doc.modelspace().query("INSERT"))
+
+
+def _toe_kick_detail():
+    return {
+        "kind": "toe_kick", "title": "Toe Kick Detail", "subtitle": '4" TOE KICK - 3" SETBACK',
+        "window": {"minX": 18, "minY": 0, "maxX": 26.3125, "maxY": 9},
+        "parts": [
+            {"loop": _rectangle(20.25, 0, 21, 4), "fill": "grey"},
+            {"loop": _rectangle(0, 4, 24, 34.5), "fill": "none"},
+            {"loop": _rectangle(0, 4, 24, 4.75), "fill": "none"},
+            {"loop": _rectangle(24.0625, 4.125, 24.8125, 34.5), "fill": "none"},
+        ],
+        "lines": [{"start": [18, 0], "end": [26.3125, 0]}],
+        "labels": [
+            {"text": "TOE KICK", "at": [19.25, 2], "align": "right", "target": [20.625, 2.5]},
+            {"text": "CABINET BOTTOM", "at": [21.5, 6.5], "align": "right", "target": [22, 4.375]},
+            {"text": "CABINET DOOR", "at": [25.3125, 7], "align": "left", "target": [24.4375, 6.5]},
+        ],
+        "dims": [
+            {"p1": [21, 4], "p2": [24, 4], "angle": 0, "at": 3.25, "text": '3"'},
+            {"p1": [24, 0], "p2": [24, 4], "angle": 90, "at": 25.5625, "text": '4"'},
+        ],
+    }
+
+
+@pytest.mark.parametrize("count, subtitle, expected_height", [
+    (0, '4" TOE KICK - 3" SETBACK', 2),
+    (1, '4" TOE KICK - 3" SETBACK', 2.9375),
+    (2, '4" TOE KICK - 3" SETBACK', 2.9375),
+    (1, "", 2.6875),
+])
+def test_detail_header_sizes_include_each_drawing_and_caption_dt1(count, subtitle, expected_height):
+    detail = PayloadDetail(**{**_toe_kick_detail(), "subtitle": subtitle})
+    spec = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail] * count}).spec
+    box_width, box_height = spec_box_size(spec, 24)
+    width, height = detail_size(detail)
+    assert spec_header_size(spec, 24) == pytest.approx((
+        box_width + count * (0.5 + width) * 24, expected_height * 24,
+    ))
+    if count:
+        assert height == pytest.approx(expected_height)
+        font = fonts.make_font(TEXT_FONT, 3 / 32)
+        text_left = min(0, .3125 - font.text_width("TOE KICK"),
+                        .875 - font.text_width("CABINET BOTTOM"))
+        text_right = max(2.078125, 1.828125 + font.text_width("CABINET DOOR"))
+        assert width == pytest.approx(max(
+            text_right - text_left,
+            fonts.make_font(TITLE_FONT, 1 / 4).text_width(detail.title),
+            fonts.make_font(TEXT_FONT, 1 / 8).text_width(subtitle),
+        ))
+    else:
+        assert spec_header_size(spec, 24) == (box_width, box_height)
+
+
+def test_detail_draws_clipped_parts_fill_leaders_and_section_dimensions_dt1():
+    detail = _toe_kick_detail()
+    sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail]})
+    doc = make_sheet_doc([], sheet, 24)
+    msp = doc.modelspace()
+    hatch, = msp.query('HATCH[layer=="SPEC"]')
+    assert hatch.dxf.color == 9 and hatch.dxf.solid_fill == 1
+    labels = {e.dxf.text: e for e in msp.query('TEXT[layer=="SPEC"]')
+              if e.dxf.text in {label["text"] for label in detail["labels"]}}
+    assert len(labels) == 3
+    # Use the label's section position to recover the window transform.
+    _, at, _ = labels["TOE KICK"].get_placement()
+    window_left, window_top = at.x - 1.25 * 6, at.y + 7 * 6
+
+    def point(x, y):
+        return window_left + (x - 18) * 6, window_top + (y - 9) * 6
+
+    polylines = list(msp.query('LWPOLYLINE[layer=="SPEC"]'))[1:]
+    leaders = [e for e in polylines if any(p[2] != 0 for p in e.get_points("xyb"))]
+    assert len(leaders) == 3
+    for label, leader in zip(detail["labels"], leaders):
+        text = labels[label["text"]]
+        align, at, _ = text.get_placement()
+        assert align == (TextEntityAlignment.MIDDLE_RIGHT if label["align"] == "right"
+                         else TextEntityAlignment.MIDDLE_LEFT)
+        assert text.dxf.style == TEXT_STYLE and text.dxf.height == 3 / 32 * 24
+        assert tuple(at)[:2] == pytest.approx(point(*label["at"]))
+        vertices = leader.get_points("xyb")
+        assert vertices[0][2] == .3
+        assert tuple(vertices[1][:2]) == pytest.approx(point(*label["target"]))
+        text_width = fonts.make_font(TEXT_FONT, 3 / 32).text_width(label["text"]) * 24
+        text_left = at.x - text_width if label["align"] == "right" else at.x
+        start_x = text_left - .75 if label["target"][0] < label["at"][0] else text_left + text_width + .75
+        assert tuple(vertices[0][:2]) == pytest.approx((start_x, at.y))
+    outlines = [e for e in polylines if e not in leaders]
+    assert all(list(msp).index(hatch) < list(msp).index(e) for e in outlines)
+    segments = []
+    for entity in outlines:
+        points = list(entity.get_points("xy"))
+        segments.extend(zip(points, points[1:] + (points[:1] if entity.closed else [])))
+    assert not any(abs(a[0] - window_left) < 1e-6 and abs(b[0] - window_left) < 1e-6
+                   or abs(a[1] - window_top) < 1e-6 and abs(b[1] - window_top) < 1e-6
+                   for a, b in segments)
+    for start, end in [((24, 4), (24, 9)), ((18, 4), (24, 4))]:
+        assert any(a == pytest.approx(point(*start)) and b == pytest.approx(point(*end))
+                   or b == pytest.approx(point(*start)) and a == pytest.approx(point(*end))
+                   for a, b in segments)
+    assert any(tuple(line.dxf.start)[:2] == pytest.approx(point(18, 0))
+               and tuple(line.dxf.end)[:2] == pytest.approx(point(26.3125, 0))
+               for line in msp.query('LINE[layer=="SPEC"]'))
+    dimensions = list(msp.query('DIMENSION[layer=="SPEC"]'))
+    assert len(dimensions) == 2
+    for entity, dim in zip(dimensions, detail["dims"]):
+        assert entity.dxf.text == "<>" and entity.dxf.dimstyle == "FF"
+        assert entity.override().get("dimlfac") == pytest.approx(1 / 6)
+        assert entity.override().get("dimtih") == entity.override().get("dimtoh") == 1
+        text, = doc.blocks[entity.dxf.geometry].query("MTEXT")
+        assert text.text == dim["text"]
+        assert entity.dxf.angle == dim["angle"]
+        base = (dim["p1"][0], dim["at"]) if dim["angle"] == 0 else (dim["at"], dim["p1"][1])
+        assert tuple(entity.dxf.defpoint)[:2] == pytest.approx(point(*base))
+    caption, = [e for e in msp.query('TEXT[layer=="TITLE"]') if e.dxf.text == detail["title"]]
+    assert caption.dxf.style == TITLE_STYLE
+    subtitle, = [e for e in msp.query('TEXT[layer=="SPEC"]') if e.dxf.text == detail["subtitle"]]
+    assert subtitle.dxf.height == 1 / 8 * 24
+
+
+def test_room_title_is_centred_over_the_box_beside_details_dt1():
+    sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [{**_toe_kick_detail(), "subtitle": "TBD"}]})
+    doc = make_sheet_doc([], sheet, 24, room_name="Kitchen")
+    layout = layout_room_block([], (-420, 276), 793.5, 24,
+                               spec_size=spec_header_size(sheet.spec, 24))
+    title, = [e for e in doc.modelspace().query('TEXT[layer=="TITLE"]') if e.dxf.text == "KITCHEN"]
+    alignment, anchor, _ = title.get_placement()
+    assert alignment == TextEntityAlignment.CENTER
+    assert anchor.x == pytest.approx(layout.spec_origin[0] + spec_box_size(sheet.spec, 24)[0] / 2)
+    subtitle, = [e for e in doc.modelspace().query('TEXT[layer=="SPEC"]')
+                 if e.dxf.text == "TBD" and e.dxf.height == 1 / 8 * 24]
+    assert subtitle.dxf.color == 1
+
+
+def test_detail_payload_rejects_open_parts_invalid_windows_and_limits_dt1():
+    detail = _toe_kick_detail()
+    invalid = [
+        {**detail, "parts": [{"loop": {**_rectangle(0, 0, 1, 1), "closed": False}, "fill": "grey"}]},
+        *[{**detail, "window": {**detail["window"], key: value}} for key, value in
+          [("maxX", 18), ("maxX", 17), ("maxY", 0), ("maxY", -1)]],
+        {**detail, "kind": "unknown"},
+        {**detail, "title": ""}, {**detail, "title": "X" * 41},
+        {**detail, "subtitle": "X" * 61},
+        *[{**detail, key: detail[key][:1] * (limit + 1)}
+          for key, limit in [("parts", 24), ("lines", 8), ("labels", 8), ("dims", 6)]],
+        {**detail, "parts": [{**detail["parts"][0], "fill": "black"}]},
+        *[{**detail, key: [{**detail[key][0], "text": text}]} for key, text in
+          [("labels", ""), ("labels", "X" * 25), ("dims", ""), ("dims", "X" * 17)]],
+        {**detail, "labels": [{**detail["labels"][0], "align": "center"}]},
+        {**detail, "dims": [{**detail["dims"][0], "angle": 45}]},
+        {**detail, "unknown": True},
+        {**detail, "window": {**detail["window"], "unknown": True}},
+        *[{**detail, key: [{**detail[key][0], "unknown": True}]}
+          for key in ("parts", "lines", "labels", "dims")],
+    ]
+    for value in invalid:
+        with pytest.raises(ValidationError):
+            PayloadDetail(**value)
+    with pytest.raises(ValidationError):
+        PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail] * 13})

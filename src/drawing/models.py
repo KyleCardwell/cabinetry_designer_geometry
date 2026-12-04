@@ -623,11 +623,91 @@ class PayloadDoorSketch(BaseModel):
         return self
 
 
+class PayloadDetailWindow(BaseModel):
+    """Clipping bounds in section inches, with x toward the room and y upward (DT1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    minX: float
+    minY: float
+    maxX: float
+    maxY: float
+
+    @model_validator(mode="after")
+    def check_bounds(self):
+        if not (self.maxX > self.minX and self.maxY > self.minY):
+            raise ValueError("Detail window must have positive width and height")
+        return self
+
+
+class PayloadDetailPart(BaseModel):
+    """A closed section loop with an optional solid grey fill (DT1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    loop: PayloadShapeLoop
+    fill: Literal["grey", "none"]
+
+    @model_validator(mode="after")
+    def check_closed_loop(self):
+        if not self.loop.closed:
+            raise ValueError("Detail part loop must be closed")
+        return self
+
+
+class PayloadDetailLine(BaseModel):
+    """A floor, ceiling or wall segment in section inches (DT1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start: tuple[float, float]
+    end: tuple[float, float]
+
+
+class PayloadDetailLabel(BaseModel):
+    """Aligned section text with a curved leader to its target (DT1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=24)
+    at: tuple[float, float]
+    target: tuple[float, float]
+    align: Literal["left", "right"]
+
+
+class PayloadDetailDim(BaseModel):
+    """A horizontal or vertical section dimension with supplied display text (DT1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    p1: tuple[float, float]
+    p2: tuple[float, float]
+    angle: Literal[0, 90]
+    at: float
+    text: str = Field(min_length=1, max_length=16)
+
+
+class PayloadDetail(BaseModel):
+    """A clipped section drawing and its title, placed beside the spec box (DT1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["toe_kick", "furniture_base", "crown", "light_rail", "light_trough", "nosing"]
+    title: str = Field(min_length=1, max_length=40)
+    subtitle: str = Field(default="", max_length=60)
+    window: PayloadDetailWindow
+    parts: list[PayloadDetailPart] = Field(max_length=24)
+    lines: list[PayloadDetailLine] = Field(max_length=8)
+    labels: list[PayloadDetailLabel] = Field(max_length=8)
+    dims: list[PayloadDetailDim] = Field(max_length=6)
+
+
 class PayloadSheetSpec(BaseModel):
     """Room specs; null interiors/drawers and empty doorDetail omit those sections.
 
     Blank strings print as TBD on the sheet (SL4.1). Optional doorSketches align
-    with doorDetail; null entries retain the text-only row (SL4.2).
+    with doorDetail; null entries retain the text-only row (SL4.2). Details are
+    optional section drawings placed beside the specification box (DT1).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -638,6 +718,7 @@ class PayloadSheetSpec(BaseModel):
     drawers: str | None = Field(max_length=80)
     doorDetail: list[Annotated[str, Field(max_length=120)]] = Field(max_length=10)
     doorSketches: list[PayloadDoorSketch | None] = Field(default_factory=list, max_length=10)
+    details: list[PayloadDetail] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
     def check_door_sketch_count(self):
