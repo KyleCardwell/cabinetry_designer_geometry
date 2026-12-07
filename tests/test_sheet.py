@@ -20,6 +20,7 @@ from src.drawing.sheet import (
     Arrangement, BlockItem, DetailGroup, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
     choose_detail_groups, detail_group_shapes, detail_group_size, detail_size, loosen_room, room_block_options,
     pack_blocks, spec_box_size, spec_header_size, spread_page, view_cells,
+    _detail_occupied_rows, _tucked_detail_spot,
 )
 from src.dxf.writer import (
     TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
@@ -1132,12 +1133,14 @@ def _detail_room_items(sizes):
             for index, (width, height) in enumerate(sizes)]
 
 
-@pytest.mark.parametrize("room_height, place", [(24, "right"), (4, "tucked")])
-def test_details_stay_near_the_box_within_five_percent_of_the_smallest_block_dt1_3(room_height, place):
+@pytest.mark.parametrize("room_height, detail_height, place", [(24, 2.9375, "right"), (4, 3.5, "tucked")])
+def test_details_stay_near_the_box_within_five_percent_of_the_smallest_block_dt1_3(
+    room_height, detail_height, place,
+):
     scale = 24
     items = _detail_room_items([(20, 1), (6, 4), (20, room_height)])
     box = (5.5 * scale, 2 * scale)
-    details = [(2.6 * scale, 2.9375 * scale)]
+    details = [(2.6 * scale, detail_height * scale)]
     rows = ((0,), (1,), (2,))
     plain = layout_room_block(items, (0, 0), 793.5, scale, box, Arrangement(rows))
     tucked = layout_room_block(items, (0, 0), 793.5, scale, box,
@@ -1153,12 +1156,46 @@ def test_details_stay_near_the_box_within_five_percent_of_the_smallest_block_dt1
     assert tuple(group.place for group in groups) == (place,)
 
 
+@pytest.mark.parametrize("detail_height, title_width, detail_top, elevation_top, block_height", [
+    (2.9375, 0, 0, -3.4375, 11.6875),
+    (1.5, 0, -0.40625, -2.90625, 11.15625),
+    (2.25, 0, -0.15625, -2.90625, 11.15625),
+    (2.9375, 6, -0.40625, -3.84375, 12.09375),
+])
+def test_side_details_rise_within_the_title_band_when_the_title_fits_the_box_dt1_4(
+    detail_height, title_width, detail_top, elevation_top, block_height,
+):
+    scale = 24
+    item, = _detail_room_items([(20, 8)])
+    box = (5.5 * scale, 2 * scale)
+    layout = layout_room_block(
+        [item], (0, 0), 793.5, scale, box,
+        Arrangement(((0,),), details=(DetailGroup("right", 1, (1,)),)),
+        details=[(2.6 * scale, detail_height * scale)], title_width=title_width * scale,
+    )
+    assert layout.details[0] == pytest.approx((layout.spec_origin[0] + box[0] + .5 * scale,
+                                              detail_top * scale))
+    assert layout.inserts[item.name][1] + item.high[1] == pytest.approx(elevation_top * scale)
+    assert layout.height / scale == pytest.approx(block_height)
+
+
+def test_tucked_details_can_start_in_the_title_band_beside_the_box_dt1_4():
+    scale = 24
+    items = _detail_room_items([(20, 8)])
+    box = (5.5 * scale, 2 * scale)
+    layout = layout_room_block(items, (0, 0), 793.5, scale, box, Arrangement(((0,),)))
+    occupied = _detail_occupied_rows(items, layout, box, (0, 0), scale, title_width=0)
+    x, y = _tucked_detail_spot((2.6 * scale, 2.4 * scale), layout, box, occupied, [], (0, 0), scale)
+    assert y == 0
+    assert x >= layout.spec_origin[0] + box[0] + .5 * scale
+
+
 @pytest.mark.parametrize("sizes, count, places, rows", [
     ([(20, 8)], 1, ("right",), ((1,),)),
     ([(7, 5), (9, 8)], 1, ("header",), ((1,),)),
     ([(6, 5), (11, 8)], 1, ("tucked",), ((1,),)),
     ([(30, 8)], 3, ("right",), ((3,),)),
-    ([(16, 8)], 2, ("left", "right"), ((1,), (1,))),
+    ([(16, 8)], 2, ("left", "tucked"), ((1,), (1,))),
     ([(12, 6), (20, 8)], 3, ("tucked",), None),
 ])
 def test_details_choose_the_smallest_block_and_keep_the_box_centred_dt1_2(sizes, count, places, rows):
@@ -1192,7 +1229,7 @@ def test_details_choose_the_smallest_block_and_keep_the_box_centred_dt1_2(sizes,
         assert layout.spec_origin == plain.spec_origin
         assert layout.title_anchor[0] == pytest.approx(sizes[-1][0] * scale / 2)
         assert layout.width == plain.width
-    if "tucked" in places:
+    if places == ("tucked",):
         assert (layout.width, layout.height) == (plain.width, plain.height)
         plan = items[0]
         plan_right = layout.inserts[plan.name][0] + plan.high[0]
@@ -1214,10 +1251,10 @@ def test_details_choose_the_smallest_block_and_keep_the_box_centred_dt1_2(sizes,
                                  spread_width=layout.width + 48, details=details) == layout
     elif places == ("right",):
         assert layout.details[0] == pytest.approx((layout.spec_origin[0] + box[0] + .5 * scale,
-                                                  layout.spec_origin[1]))
+                                                  0))
         assert layout.inserts[items[0].name][1] + items[0].high[1] == pytest.approx(
-            layout.spec_origin[1] - 2.9375 * scale - .5 * scale)
-    elif places == ("left", "right"):
+            layout.spec_origin[1] - (2 + .53125 + .5) * scale)
+    elif places == ("left", "tucked"):
         assert [x / scale for x, _ in layout.details] == pytest.approx([2.15, 11.25])
 
 

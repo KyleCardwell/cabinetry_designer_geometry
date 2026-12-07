@@ -712,7 +712,7 @@ def _detail_offsets(
 def _place_detail_groups(
     base: BlockLayout, spec_size: tuple[float, float],
     details: list[tuple[float, float]], groups: tuple[DetailGroup, ...],
-    top_left: tuple[float, float], plot_scale: float,
+    top_left: tuple[float, float], plot_scale: float, *, title_width: float = 0,
 ) -> tuple[BlockLayout, list[tuple[float, float, float, float]]]:
     """Grow the top band/sides and place groups, keeping the box over the views."""
     block_left, block_top = top_left
@@ -727,8 +727,10 @@ def _place_detail_groups(
             x, y = block_left + group.x, block_top - group.y
         else:
             x = box_x - gap - width if group.place.endswith("left") else box_x + spec_size[0] + gap
-            y = box_y
-            growth = max(growth, height - spec_size[1])
+            rise = (min(SPEC_TOP * plot_scale, max(0, height - spec_size[1]))
+                    if title_width <= spec_size[0] else 0)
+            y = box_y + rise
+            growth = max(growth, height - spec_size[1] - rise)
         rectangles.append((x, y, width, height))
         index += group.count
     side_rects = [rect for group, rect in zip(groups, rectangles) if group.place != "tucked"]
@@ -754,7 +756,7 @@ def _place_detail_groups(
     return layout, rectangles
 
 
-def _detail_occupied_rows(items, layout, spec_size, top_left, plot_scale):
+def _detail_occupied_rows(items, layout, spec_size, top_left, plot_scale, *, title_width: float = 0):
     """Dilate shared occupied cells once, storing each grid row as a bit mask."""
     left, top = top_left
     cell = GRID * plot_scale
@@ -762,7 +764,10 @@ def _detail_occupied_rows(items, layout, spec_size, top_left, plot_scale):
     x, y = layout.spec_origin
     occupied.update(_grid_box(x - left, top - y, x - left + spec_size[0],
                               top - y + spec_size[1], cell))
-    occupied.update(_grid_box(0, 0, layout.width, SPEC_TOP * plot_scale, cell))
+    title_span = max(title_width, spec_size[0])
+    title_left = x - left + (spec_size[0] - title_span) / 2
+    occupied.update(_grid_box(title_left, 0, title_left + title_span,
+                              SPEC_TOP * plot_scale, cell))
     rows = {}
     for col, row in occupied:
         for dy in range(-CLEAR_CELLS, CLEAR_CELLS + 1):
@@ -814,7 +819,7 @@ def _tucked_detail_spot(size, layout, spec_size, occupied, rectangles, top_left,
 def choose_detail_groups(
     items: list[BlockItem], max_width: float, plot_scale: float,
     spec_size: tuple[float, float], details: list[tuple[float, float]],
-    arrangement: Arrangement,
+    arrangement: Arrangement, *, title_width: float = 0,
 ) -> tuple[DetailGroup, ...]:
     """Prefer groups near the spec box within 5% of the smallest block (DT1.3)."""
     n = len(details)
@@ -841,7 +846,8 @@ def choose_detail_groups(
                           if not (second.place.endswith("left") and first.place != "left"
                                   and first.place != "wide_left"))
     for groups, ranks, split in candidates:
-        layout, rectangles = _place_detail_groups(base, spec_size, details, groups, (0, 0), plot_scale)
+        layout, rectangles = _place_detail_groups(base, spec_size, details, groups, (0, 0), plot_scale,
+                                                  title_width=title_width)
         shift = layout.spec_origin[0] - base.spec_origin[0]
         if any(group.place in ("left", "right") and (x - shift < 0 or x - shift + w > base.width)
                for group, (x, _, w, _) in zip(groups, rectangles)):
@@ -861,7 +867,8 @@ def choose_detail_groups(
                 continue
             key = (layout.width, layout.height, layout.spec_origin)
             if key not in occupied_cache:
-                occupied_cache[key] = _detail_occupied_rows(items, layout, spec_size, (0, 0), plot_scale)
+                occupied_cache[key] = _detail_occupied_rows(items, layout, spec_size, (0, 0), plot_scale,
+                                                            title_width=title_width)
             size = rectangles[index][2:]
             spot_key = (key, size, tuple(placed))
             if spot_key not in spot_cache:
@@ -889,6 +896,7 @@ def layout_room_block(
     items: list[BlockItem], top_left: tuple[float, float], max_width: float, plot_scale: float,
     spec_size: tuple[float, float] | None = None, arrangement: Arrangement | None = None,
     spread_width: float | None = None, details: list[tuple[float, float]] | None = None,
+    *, title_width: float = 0,
 ) -> BlockLayout:
     """Lay out views and independently placed detail groups in model inches."""
     if arrangement is None:
@@ -898,7 +906,8 @@ def layout_room_block(
                                    arrangement, spread_width)
     groups = arrangement.details
     if groups is None:
-        groups = choose_detail_groups(items, max_width, plot_scale, spec_size, details, arrangement)
+        groups = choose_detail_groups(items, max_width, plot_scale, spec_size, details, arrangement,
+                                       title_width=title_width)
         arrangement = replace(arrangement, details=groups)
     if groups[0].place == "header":
         layout = _layout_room_views(items, top_left, max_width, plot_scale,
@@ -923,12 +932,14 @@ def layout_room_block(
         spread_width = target
     base = _layout_room_views(items, top_left, max_width, plot_scale, spec_size,
                               arrangement, spread_width)
-    return _place_detail_groups(base, spec_size, details, groups, top_left, plot_scale)[0]
+    return _place_detail_groups(base, spec_size, details, groups, top_left, plot_scale,
+                                title_width=title_width)[0]
 
 
 def room_block_options(
     items: list[BlockItem], plot_scale: float, spec_size: tuple[float, float] | None = None,
     *, details: list[tuple[float, float]] | None = None, template: SheetTemplate = ARCH_D,
+    title_width: float = 0,
 ) -> list[tuple[Arrangement, tuple[float, float]]]:
     """Prefer fitting projection pairs (spec above, then beside), then greedy and plain/tucked arrangements."""
     max_width = template.drawable_width * plot_scale
@@ -936,9 +947,10 @@ def room_block_options(
     def measure(arrangement):
         if details and spec_size is not None:
             arrangement = replace(arrangement, details=choose_detail_groups(
-                items, max_width, plot_scale, spec_size, details, arrangement))
+                items, max_width, plot_scale, spec_size, details, arrangement, title_width=title_width))
         layout = layout_room_block(items, (0, 0), max_width, plot_scale,
-                                   spec_size=spec_size, arrangement=arrangement, details=details)
+                                   spec_size=spec_size, arrangement=arrangement, details=details,
+                                   title_width=title_width)
         return arrangement, (layout.width / plot_scale, layout.height / plot_scale)
 
     pairs = []
@@ -1492,6 +1504,11 @@ def _draw_template(doc: Drawing, sheet: PayloadSheet, plot_scale: float,
                     slot=field.slot, align=field.align, title_font=field.title_font)
 
 
+def room_title_width(room_name: str, plot_scale: float) -> float:
+    """Measure the drawn uppercase room title in model inches."""
+    return fonts.make_font(TITLE_FONT, ROOM_TITLE_HEIGHT).text_width(room_name.upper()) * plot_scale
+
+
 def _room_block_title(doc, text, anchor, height, plot_scale, *, align):
     if not text:
         return
@@ -1529,7 +1546,8 @@ def draw_room_block(
                for detail in spec.details] if spec is not None else None
     layout = layout_room_block([item for item, _ in views], top_left, max_width, plot_scale,
                                spec_size=spec_size, arrangement=arrangement,
-                               spread_width=spread_width, details=details)
+                               spread_width=spread_width, details=details,
+                               title_width=room_title_width(room_name, plot_scale))
     if layout.width > max_width or layout.height > template.drawable_height * plot_scale:
         logger.warning("Sheet room block %s exceeds the drawable area; keeping it full size", room_name)
     for item, view in views:

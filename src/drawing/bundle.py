@@ -20,7 +20,8 @@ from .pdf import render_pdf
 from .plan_dxf import make_plan_doc
 from .sheet import (
     BlockItem, RoomBlock, block_dividers, detail_size, make_sheet_doc, make_sheet_page,
-    keep_pages, loosen_room, pack_pages, room_block_options, spec_box_size, spread_page, view_cells,
+    keep_pages, loosen_room, pack_pages, room_block_options, room_title_width, spec_box_size,
+    spread_page, view_cells,
 )
 from .sheet_templates import SHEET_TEMPLATES
 
@@ -78,7 +79,8 @@ def draw(payload: dict) -> dict:
         details = [tuple(value * plot_scale for value in detail_size(detail))
                    for detail in model.sheet.spec.details] if model.sheet.spec is not None else None
         options = room_block_options([item for item, _ in views], plot_scale, spec_size,
-                                     details=details, template=template)
+                                     details=details, template=template,
+                                     title_width=room_title_width(model.room.name, plot_scale))
         choices, placements, packed_flags = pack_pages([[size for _, size in options]], template=template)
         arrangement, size = options[choices[0]]
         top_lefts, widths = spread_page(
@@ -127,6 +129,7 @@ def draw_sheets(payload: dict) -> dict:
         blocks.append(block)
         options.append(room_block_options(
             [item for item, _ in views], plot_scale, spec_size, details=details, template=template,
+            title_width=room_title_width(room.room.name, plot_scale),
         ))
     room_sizes = [[size for _, size in room_options] for room_options in options]
     if model.assignment is not None:
