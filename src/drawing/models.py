@@ -724,6 +724,7 @@ class PayloadSheetSpec(BaseModel):
     Blank strings print as TBD on the sheet (SL4.1). Optional doorSketches align
     with doorDetail; null entries retain the text-only row (SL4.2). Details are
     optional section drawings placed beside the specification box (DT1).
+    Nonempty doorVerify prints a warning below the box, up to 60 characters (DT4.2).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -733,6 +734,7 @@ class PayloadSheetSpec(BaseModel):
     interiors: str | None = Field(max_length=80)
     drawers: str | None = Field(max_length=80)
     doorDetail: list[Annotated[str, Field(max_length=120)]] = Field(max_length=10)
+    doorVerify: str = Field(default="", max_length=60)
     doorSketches: list[PayloadDoorSketch | None] = Field(default_factory=list, max_length=10)
     details: list[PayloadDetail] = Field(default_factory=list, max_length=12)
 

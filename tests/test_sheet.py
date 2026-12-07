@@ -360,6 +360,34 @@ def test_spec_box_sizes_for_visible_sections_and_value_width_sl4_1(spec, expecte
     assert spec_box_size(PayloadSheet(**SHEET, spec=spec).spec, 24) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("verify, oversized", [("VERIFY DOOR STYLE", "X" * 61)])
+def test_door_verify_reserves_space_and_draws_below_the_box_dt4_2(verify, oversized):
+    """Reserve six model inches and centre the warning below the border (DT4.2)."""
+    with pytest.raises(ValidationError):
+        PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorVerify": oversized})
+
+    baseline = PayloadSheet(**SHEET, spec=FULL_SPEC)
+    sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorVerify": verify})
+    width, height = spec_box_size(baseline.spec, 24)
+    assert spec_box_size(sheet.spec, 24) == pytest.approx((width, height + 6))
+
+    baseline_doc = make_sheet_doc([], baseline, 24)
+    doc = make_sheet_doc([], sheet, 24)
+    baseline_border, = baseline_doc.modelspace().query('LWPOLYLINE[layer=="SPEC"]')
+    border, = doc.modelspace().query('LWPOLYLINE[layer=="SPEC"]')
+    points = border.get_points("xy")
+    bottom = min(y for _, y in points)
+    assert bottom == pytest.approx(min(y for _, y in baseline_border.get_points("xy")))
+    warning, = [entity for entity in doc.modelspace().query('TEXT[layer=="SPEC"]')
+                if entity.dxf.text == verify]
+    align, anchor, _ = warning.get_placement()
+    assert align == TextEntityAlignment.MIDDLE_CENTER
+    assert tuple(anchor) == pytest.approx((min(x for x, _ in points) + width / 2, bottom - 3.75, 0))
+    assert warning.dxf.color == 1
+    assert warning.dxf.style == TEXT_STYLE
+    assert warning.dxf.height == 1 / 8 * 24
+
+
 @pytest.mark.parametrize("spec", [FULL_SPEC, SHORT_SPEC], ids=["full", "short"])
 def test_spec_box_draws_shop_outline_fill_ins_and_visible_sections_sl4_1(spec):
     """Match the rounded outline, wrapped values and shop baselines (SL4.1)."""
@@ -435,9 +463,13 @@ def test_spec_box_draws_shop_outline_fill_ins_and_visible_sections_sl4_1(spec):
 def test_spec_payload_requires_all_fields_and_limits_values_and_door_lines_sl4_1():
     """Validate required specification keys, nullable sections and field limits (SL4.1)."""
     spec = {"wood": "", "finish": "", "doorDetail": [], "interiors": "", "drawers": ""}
-    assert PayloadSheet(**SHEET, spec=spec).spec.model_dump() == {**spec, "doorSketches": [], "details": []}
+    assert PayloadSheet(**SHEET, spec=spec).spec.model_dump() == {
+        **spec, "doorVerify": "", "doorSketches": [], "details": [],
+    }
     nullable = {**spec, "interiors": None, "drawers": None}
-    assert PayloadSheet(**SHEET, spec=nullable).spec.model_dump() == {**nullable, "doorSketches": [], "details": []}
+    assert PayloadSheet(**SHEET, spec=nullable).spec.model_dump() == {
+        **nullable, "doorVerify": "", "doorSketches": [], "details": [],
+    }
     invalid = [
         *[{key: value for key, value in spec.items() if key != missing} for missing in spec],
         *[{**spec, key: None} for key in ("wood", "finish", "doorDetail")],

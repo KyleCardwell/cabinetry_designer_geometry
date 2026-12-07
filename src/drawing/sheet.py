@@ -1192,7 +1192,7 @@ def _draw_door_sketch(doc: Drawing, sketch: PayloadDoorSketch, layout: _SketchLa
 
 
 def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, float]:
-    """Measure the specification box in model inches without creating drawing entities."""
+    """Measure the specification box and warning space in model inches."""
     right_column = spec.interiors is not None or spec.drawers is not None
     left_width = SPEC_WIDTH - (SPEC_COLUMN_WIDTH if right_column else 0)
     slot = left_width - 0.125 - 0.855
@@ -1205,6 +1205,8 @@ def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, flo
     for _, _, sketch, layout in rows:
         if sketch is not None and _sketch_paper_width(sketch, layout.bounds) > left_width - 0.125:
             width = SPEC_WIDE_WIDTH
+    if spec.doorVerify:
+        height += 1 / 4
     return width * plot_scale, height * plot_scale
 
 
@@ -1362,6 +1364,8 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
 def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
                    top_left: tuple[float, float], plot_scale: float) -> None:
     width, height = spec_box_size(spec, plot_scale)
+    if spec.doorVerify:
+        height -= 1 / 4 * plot_scale
     left, top = top_left
     right, bottom = left + width, top - height
     right_column = spec.interiors is not None or spec.drawers is not None
@@ -1375,6 +1379,11 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
         (right - radius, bottom, bulge), (right, bottom + radius, 0),
         (right, top - radius, bulge), (right - radius, top, 0),
     ], format="xyb", close=True, dxfattribs={"layer": "SPEC"})
+    if spec.doorVerify:
+        msp.add_text(spec.doorVerify, dxfattribs={
+            "layer": "SPEC", "style": TEXT_STYLE, "height": 1 / 8 * plot_scale, "color": 1,
+        }).set_placement((left + width / 2, bottom - 5 / 32 * plot_scale),
+                         align=TextEntityAlignment.MIDDLE_CENTER)
     if right_column:
         msp.add_line((divider, top - radius), (divider, bottom + radius),
                      dxfattribs={"layer": "SPEC", "lineweight": 9})
