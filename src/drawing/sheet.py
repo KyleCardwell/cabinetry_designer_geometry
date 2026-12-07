@@ -53,6 +53,9 @@ SPEC_RADIUS = 0.125
 SPEC_COLUMN_WIDTH = 1.25
 SPEC_TOP = 0.40625
 SPEC_GAP = 0.5
+VERIFY_TEXT_HEIGHT = 1 / 4
+DETAIL_VERIFY_ALLOWANCE = 3 / 8
+SPEC_VERIFY_ALLOWANCE = 3 / 8
 GRID = 0.25
 CLEAR_CELLS = 2
 
@@ -1206,7 +1209,7 @@ def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, flo
         if sketch is not None and _sketch_paper_width(sketch, layout.bounds) > left_width - 0.125:
             width = SPEC_WIDE_WIDTH
     if spec.doorVerify:
-        height += 1 / 4
+        height += SPEC_VERIFY_ALLOWANCE
     return width * plot_scale, height * plot_scale
 
 
@@ -1232,8 +1235,8 @@ def detail_size(detail: PayloadDetail) -> tuple[float, float]:
     if detail.subtitle:
         height += 1 / 4
     if detail.verify:
-        width = max(width, fonts.make_font(TEXT_FONT, 1 / 8).text_width("VERIFY"))
-        height += 1 / 4
+        width = max(width, fonts.make_font(TEXT_FONT, VERIFY_TEXT_HEIGHT).text_width("VERIFY"))
+        height += DETAIL_VERIFY_ALLOWANCE
     return width, height
 
 
@@ -1355,9 +1358,9 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
             "color": 1 if detail.subtitle == "TBD" else 256,
         }).set_placement((center, title_y - 1 / 4 * plot_scale), align=TextEntityAlignment.CENTER)
     if detail.verify:
-        verify_y = title_y - (2 if detail.subtitle else 1) / 4 * plot_scale
+        verify_y = title_y - ((1 / 4 if detail.subtitle else 0) + DETAIL_VERIFY_ALLOWANCE) * plot_scale
         msp.add_text("VERIFY", dxfattribs={
-            "layer": "SPEC", "style": TEXT_STYLE, "height": 1 / 8 * plot_scale, "color": 1,
+            "layer": "SPEC", "style": TEXT_STYLE, "height": VERIFY_TEXT_HEIGHT * plot_scale, "color": 1,
         }).set_placement((center, verify_y), align=TextEntityAlignment.CENTER)
 
 
@@ -1365,7 +1368,7 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
                    top_left: tuple[float, float], plot_scale: float) -> None:
     width, height = spec_box_size(spec, plot_scale)
     if spec.doorVerify:
-        height -= 1 / 4 * plot_scale
+        height -= SPEC_VERIFY_ALLOWANCE * plot_scale
     left, top = top_left
     right, bottom = left + width, top - height
     right_column = spec.interiors is not None or spec.drawers is not None
@@ -1381,8 +1384,8 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
     ], format="xyb", close=True, dxfattribs={"layer": "SPEC"})
     if spec.doorVerify:
         msp.add_text(spec.doorVerify, dxfattribs={
-            "layer": "SPEC", "style": TEXT_STYLE, "height": 1 / 8 * plot_scale, "color": 1,
-        }).set_placement((left + width / 2, bottom - 5 / 32 * plot_scale),
+            "layer": "SPEC", "style": TEXT_STYLE, "height": VERIFY_TEXT_HEIGHT * plot_scale, "color": 1,
+        }).set_placement((left + width / 2, bottom - 1 / 4 * plot_scale),
                          align=TextEntityAlignment.MIDDLE_CENTER)
     if right_column:
         msp.add_line((divider, top - radius), (divider, bottom + radius),
@@ -1412,10 +1415,20 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
         text("Door/Drawer Detail:", 0.125, 1.113, SPEC_TEXT, label=True)
         center = 2.25 + (width / plot_scale - SPEC_WIDTH) / 2
         rows, _ = _door_detail_rows(spec)
-        for value, cursor, sketch, layout in rows:
+        for index, (value, cursor, sketch, layout) in enumerate(rows):
             if sketch is not None:
                 _draw_door_sketch(doc, sketch, layout, left + 11 / 16 * plot_scale,
                                   top - cursor * plot_scale, plot_scale)
+                if spec.doorLabels:
+                    label = spec.doorLabels[index]
+                    measured = fonts.make_font(TEXT_FONT, 3 / 32).text_width(label)
+                    width_factor = max(0.5, (1 / 4) / measured) if measured > 1 / 4 else 1.0
+                    middle_down = cursor + (layout.bounds[3] - layout.bounds[1]) * 0.25
+                    msp.add_text(label, dxfattribs={
+                        "layer": "SPEC", "style": TEXT_STYLE, "height": 3 / 32 * plot_scale,
+                        "width": width_factor, "color": 256,
+                    }).set_placement((left + 1 / 8 * plot_scale, top - middle_down * plot_scale),
+                                     align=TextEntityAlignment.MIDDLE_LEFT)
             else:
                 text(value, center, cursor, 3 / 32,
                      center=True, slot=left_width - 0.125 - 0.25)

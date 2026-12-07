@@ -725,6 +725,8 @@ class PayloadSheetSpec(BaseModel):
     with doorDetail; null entries retain the text-only row (SL4.2). Details are
     optional section drawings placed beside the specification box (DT1).
     Nonempty doorVerify prints a warning below the box, up to 60 characters (DT4.2).
+    Optional doorLabels align with doorDetail: up to ten labels of 1–12 characters
+    identify styles beside their sketches (DT4.2.1).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -736,12 +738,17 @@ class PayloadSheetSpec(BaseModel):
     doorDetail: list[Annotated[str, Field(max_length=120)]] = Field(max_length=10)
     doorVerify: str = Field(default="", max_length=60)
     doorSketches: list[PayloadDoorSketch | None] = Field(default_factory=list, max_length=10)
+    doorLabels: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(
+        default_factory=list, max_length=10,
+    )
     details: list[PayloadDetail] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
-    def check_door_sketch_count(self):
+    def check_door_row_counts(self):
         if self.doorSketches and len(self.doorSketches) != len(self.doorDetail):
             raise ValueError("doorSketches must be empty or match doorDetail length")
+        if self.doorLabels and len(self.doorLabels) != len(self.doorDetail):
+            raise ValueError("doorLabels must be empty or match doorDetail length")
         return self
 
 

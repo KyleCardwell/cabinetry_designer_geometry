@@ -361,15 +361,15 @@ def test_spec_box_sizes_for_visible_sections_and_value_width_sl4_1(spec, expecte
 
 
 @pytest.mark.parametrize("verify, oversized", [("VERIFY DOOR STYLE", "X" * 61)])
-def test_door_verify_reserves_space_and_draws_below_the_box_dt4_2(verify, oversized):
-    """Reserve six model inches and centre the warning below the border (DT4.2)."""
+def test_door_verify_reserves_space_and_draws_below_the_box_dt4_2_1(verify, oversized):
+    """Reserve nine model inches and centre the warning below the border (DT4.2.1)."""
     with pytest.raises(ValidationError):
         PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorVerify": oversized})
 
     baseline = PayloadSheet(**SHEET, spec=FULL_SPEC)
     sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorVerify": verify})
     width, height = spec_box_size(baseline.spec, 24)
-    assert spec_box_size(sheet.spec, 24) == pytest.approx((width, height + 6))
+    assert spec_box_size(sheet.spec, 24) == pytest.approx((width, height + 9))
 
     baseline_doc = make_sheet_doc([], baseline, 24)
     doc = make_sheet_doc([], sheet, 24)
@@ -382,10 +382,10 @@ def test_door_verify_reserves_space_and_draws_below_the_box_dt4_2(verify, oversi
                 if entity.dxf.text == verify]
     align, anchor, _ = warning.get_placement()
     assert align == TextEntityAlignment.MIDDLE_CENTER
-    assert tuple(anchor) == pytest.approx((min(x for x, _ in points) + width / 2, bottom - 3.75, 0))
+    assert tuple(anchor) == pytest.approx((min(x for x, _ in points) + width / 2, bottom - 6, 0))
     assert warning.dxf.color == 1
     assert warning.dxf.style == TEXT_STYLE
-    assert warning.dxf.height == 1 / 8 * 24
+    assert warning.dxf.height == 6
 
 
 @pytest.mark.parametrize("spec", [FULL_SPEC, SHORT_SPEC], ids=["full", "short"])
@@ -464,11 +464,11 @@ def test_spec_payload_requires_all_fields_and_limits_values_and_door_lines_sl4_1
     """Validate required specification keys, nullable sections and field limits (SL4.1)."""
     spec = {"wood": "", "finish": "", "doorDetail": [], "interiors": "", "drawers": ""}
     assert PayloadSheet(**SHEET, spec=spec).spec.model_dump() == {
-        **spec, "doorVerify": "", "doorSketches": [], "details": [],
+        **spec, "doorVerify": "", "doorSketches": [], "doorLabels": [], "details": [],
     }
     nullable = {**spec, "interiors": None, "drawers": None}
     assert PayloadSheet(**SHEET, spec=nullable).spec.model_dump() == {
-        **nullable, "doorVerify": "", "doorSketches": [], "details": [],
+        **nullable, "doorVerify": "", "doorSketches": [], "doorLabels": [], "details": [],
     }
     invalid = [
         *[{key: value for key, value in spec.items() if key != missing} for missing in spec],
@@ -538,6 +538,26 @@ def _section_segments(doc):
     for entity in list(doc.modelspace().query('LWPOLYLINE[layer=="SPEC"]'))[1:]:
         points = list(entity.get_points("xy"))
         yield from zip(points, points[1:] + (points[:1] if entity.closed else []))
+
+
+def test_style_labels_identify_sketch_rows_and_require_matching_counts_dt4_2_1():
+    spec = {**FULL_SPEC, "doorSketches": [_slab_sketch()]}
+    baseline = PayloadSheet(**SHEET, spec=spec)
+    sheet = PayloadSheet(**SHEET, spec={**spec, "doorLabels": ["A"]})
+    assert spec_box_size(sheet.spec, 24) == spec_box_size(baseline.spec, 24)
+    doc = make_sheet_doc([], sheet, 24)
+    border = next(iter(doc.modelspace().query('LWPOLYLINE[layer=="SPEC"]')))
+    left = min(x for x, _ in border.get_points("xy"))
+    label, = [e for e in doc.modelspace().query("TEXT") if e.dxf.text == "A"]
+    alignment, at, _ = label.get_placement()
+    assert alignment == TextEntityAlignment.MIDDLE_LEFT
+    assert label.dxf.layer == "SPEC" and label.dxf.style == TEXT_STYLE
+    assert label.dxf.color == 256 and label.dxf.height == 2.25
+    assert at.x == pytest.approx(left + 3)
+    sketch_ys = [point[1] for segment in _section_segments(doc) for point in segment]
+    assert min(sketch_ys) < at.y < max(sketch_ys)
+    with pytest.raises(ValidationError, match="doorLabels must be empty or match doorDetail length"):
+        PayloadSheet(**SHEET, spec={**spec, "doorLabels": ["A", "B"]})
 
 
 def test_door_section_profile_labels_and_centred_dimension_lines_sl4_5():
@@ -882,13 +902,13 @@ def test_detail_header_sizes_include_each_drawing_and_caption_dt1(count, subtitl
 
 
 @pytest.mark.parametrize("case", ["size", "subtitle", "title"])
-def test_flagged_detail_reserves_space_and_draws_red_verify_below_its_captions_dt4_1(case):
+def test_flagged_detail_reserves_space_and_draws_red_verify_below_its_captions_dt4_2_1(case):
     fixture = _toe_kick_detail()
     if case == "title":
         fixture["subtitle"] = ""
     width, height = detail_size(PayloadDetail(**fixture))
     detail = PayloadDetail(**fixture, verify=True)
-    assert detail_size(detail) == pytest.approx((width, height + 0.25))
+    assert detail_size(detail) == pytest.approx((width, height + 0.375))
     if case == "size":
         return
     scale = 24
@@ -896,13 +916,13 @@ def test_flagged_detail_reserves_space_and_draws_red_verify_below_its_captions_d
     msp = make_sheet_doc([], sheet, scale).modelspace()
     marker, = [e for e in msp.query("TEXT") if e.dxf.text == "VERIFY"]
     assert marker.dxf.layer == "SPEC" and marker.dxf.color == 1
-    assert marker.dxf.style == TEXT_STYLE and marker.dxf.height == 1 / 8 * scale
+    assert marker.dxf.style == TEXT_STYLE and marker.dxf.height == 6
     alignment, at, _ = marker.get_placement()
     assert alignment == TextEntityAlignment.CENTER
     caption, = [e for e in msp.query("TEXT")
                 if e.dxf.text == (detail.subtitle or detail.title)]
     _, caption_at, _ = caption.get_placement()
-    assert tuple(at)[:2] == pytest.approx((caption_at.x, caption_at.y - 0.25 * scale))
+    assert tuple(at)[:2] == pytest.approx((caption_at.x, caption_at.y - 9))
 
 
 def test_detail_draws_clipped_parts_fill_leaders_and_section_dimensions_dt1():
