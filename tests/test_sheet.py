@@ -849,6 +849,30 @@ def test_detail_header_sizes_include_each_drawing_and_caption_dt1(count, subtitl
         assert spec_header_size(spec, 24) == (box_width, box_height)
 
 
+@pytest.mark.parametrize("case", ["size", "subtitle", "title"])
+def test_flagged_detail_reserves_space_and_draws_red_verify_below_its_captions_dt4_1(case):
+    fixture = _toe_kick_detail()
+    if case == "title":
+        fixture["subtitle"] = ""
+    width, height = detail_size(PayloadDetail(**fixture))
+    detail = PayloadDetail(**fixture, verify=True)
+    assert detail_size(detail) == pytest.approx((width, height + 0.25))
+    if case == "size":
+        return
+    scale = 24
+    sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail]})
+    msp = make_sheet_doc([], sheet, scale).modelspace()
+    marker, = [e for e in msp.query("TEXT") if e.dxf.text == "VERIFY"]
+    assert marker.dxf.layer == "SPEC" and marker.dxf.color == 1
+    assert marker.dxf.style == TEXT_STYLE and marker.dxf.height == 1 / 8 * scale
+    alignment, at, _ = marker.get_placement()
+    assert alignment == TextEntityAlignment.CENTER
+    caption, = [e for e in msp.query("TEXT")
+                if e.dxf.text == (detail.subtitle or detail.title)]
+    _, caption_at, _ = caption.get_placement()
+    assert tuple(at)[:2] == pytest.approx((caption_at.x, caption_at.y - 0.25 * scale))
+
+
 def test_detail_draws_clipped_parts_fill_leaders_and_section_dimensions_dt1():
     detail = _toe_kick_detail()
     sheet = PayloadSheet(**SHEET, spec={**FULL_SPEC, "details": [detail]})

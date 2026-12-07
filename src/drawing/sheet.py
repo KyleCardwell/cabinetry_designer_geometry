@@ -1229,6 +1229,9 @@ def detail_size(detail: PayloadDetail) -> tuple[float, float]:
     height = (detail.window.maxY - detail.window.minY) * 0.25 + 3 / 8 + 1 / 16
     if detail.subtitle:
         height += 1 / 4
+    if detail.verify:
+        width = max(width, fonts.make_font(TEXT_FONT, 1 / 8).text_width("VERIFY"))
+        height += 1 / 4
     return width, height
 
 
@@ -1349,6 +1352,11 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
             "layer": "SPEC", "style": TEXT_STYLE, "height": 1 / 8 * plot_scale,
             "color": 1 if detail.subtitle == "TBD" else 256,
         }).set_placement((center, title_y - 1 / 4 * plot_scale), align=TextEntityAlignment.CENTER)
+    if detail.verify:
+        verify_y = title_y - (2 if detail.subtitle else 1) / 4 * plot_scale
+        msp.add_text("VERIFY", dxfattribs={
+            "layer": "SPEC", "style": TEXT_STYLE, "height": 1 / 8 * plot_scale, "color": 1,
+        }).set_placement((center, verify_y), align=TextEntityAlignment.CENTER)
 
 
 def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,

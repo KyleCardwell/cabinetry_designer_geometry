@@ -692,6 +692,7 @@ class PayloadDetail(BaseModel):
     """A clipped section drawing and its title, placed beside the spec box (DT1).
 
     Optional unknownAt marks an unknown shape at section inches inside the window (DT2).
+    Optional verify adds a red VERIFY caption below the detail captions (DT4.1).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -699,6 +700,7 @@ class PayloadDetail(BaseModel):
     kind: Literal["toe_kick", "furniture_base", "crown", "light_rail", "light_trough", "nosing"]
     title: str = Field(min_length=1, max_length=40)
     subtitle: str = Field(default="", max_length=60)
+    verify: bool = False
     window: PayloadDetailWindow
     parts: list[PayloadDetailPart] = Field(max_length=24)
     lines: list[PayloadDetailLine] = Field(max_length=8)
