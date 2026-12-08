@@ -32,6 +32,8 @@ PLAN_LAYERS = {
     "countertop": "COUNTERTOPS",
 }
 
+PLAN_SHAPE_LAYERS = {"leg": "LEGS", "fixture": "FIXTURES"}
+
 # Walls are joined 0.001" fat so mitre points that differ by noise still meet.
 SNAP = 1e-3
 
@@ -74,7 +76,10 @@ def make_plan_doc(
     plan: PayloadPlan, room: PayloadRoom, plot_scale: float = DEFAULT_PLOT_SCALE,
     *, titles: bool = True,
 ) -> Drawing:
-    doc = create_dxf_document(include_legs=bool(plan.shapes))
+    doc = create_dxf_document(
+        include_legs=any(record.kind == "leg" for record in plan.shapes),
+        include_fixtures=any(record.kind == "fixture" for record in plan.shapes),
+    )
     add_dimstyle(doc, plot_scale)
     doc.header["$LTSCALE"] = plot_scale / 2
     modelspace = doc.modelspace()
@@ -103,10 +108,11 @@ def make_plan_doc(
     for index, part in enumerate(parts):
         write_lines_to_layer(doc, PLAN_LAYERS[part.kind], result[str(index)][0])
 
-    for shape in shapes:
+    for record, shape in zip(plan.shapes, shapes):
         visible, arcs = rejoin_arcs(result[shape.id][0], sources[shape.id])
-        write_lines_to_layer(doc, "LEGS", visible)
-        write_arcs_to_layer(doc, "LEGS", arcs)
+        layer = PLAN_SHAPE_LAYERS[record.kind]
+        write_lines_to_layer(doc, layer, visible)
+        write_arcs_to_layer(doc, layer, arcs)
 
     for part in plan.parts:
         if part.kind in {"wall", "void"} or part.top is not None:

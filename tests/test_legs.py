@@ -265,3 +265,31 @@ def test_no_leg_anchor_keeps_payload_and_dxf_bytes_without_legs_layer(monkeypatc
     assert plan == build_plan_dxf(model.plan, model.room)
     explicit = PayloadPlan.model_validate({**payload["plan"], "shapes": []})
     assert plan == build_plan_dxf(explicit, model.room)
+
+
+@pytest.mark.parametrize("kind,layer,lineweight", [
+    ("fixture", "FIXTURES", 13), ("leg", "LEGS", 18),
+])
+def test_plan_shapes_use_kind_layers_and_hide_lower_part_edges_pl2(kind, layer, lineweight):
+    loop = _rectangle(5, -8, 20, 16)
+    shape = {"id": "shape", "kind": kind, "top": 36, "loops": [loop]}
+    plan = PayloadPlan.model_validate({"shapes": [shape]})
+    assert plan.shapes[0].model_dump(mode="json") == shape
+    doc = make_plan_doc(plan, ROOM)
+    assert _segments(doc, layer) == _normalized(_edges(loop))
+    definition = doc.layers.get(layer)
+    assert (definition.dxf.color, definition.dxf.linetype, definition.dxf.lineweight) == (
+        7, "CONTINUOUS", lineweight,
+    )
+    assert ("LEGS" if kind == "fixture" else "FIXTURES") not in doc.layers
+
+    clipped = make_plan_doc(PayloadPlan.model_validate({
+        "parts": [CABINET], "shapes": [shape],
+    }), ROOM)
+    assert _segments(clipped, "CABINETS") == _normalized([
+        ((0, 0), (5, 0)), ((25, 0), (30, 0)),
+        ((0, 24), (30, 24)), ((0, 0), (0, 24)), ((30, 0), (30, 24)),
+    ])
+    assert _segments(clipped, layer) == _normalized(_edges(loop))
+    with pytest.raises(ValidationError):
+        PayloadPlan.model_validate({"shapes": [{**shape, "kind": "sink"}]})

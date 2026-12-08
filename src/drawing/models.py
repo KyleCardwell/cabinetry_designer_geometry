@@ -531,12 +531,12 @@ class PayloadPlanPart(BaseModel):
 
 
 class PayloadPlanShape(BaseModel):
-    """Leg loops in plan (x, y[, bulge]) inches, y up, occluding at top height."""
+    """Leg or fixture loops in plan (x, y[, bulge]) inches, y up, occluding at top height."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1)
-    kind: Literal["leg"]
+    kind: Literal["leg", "fixture"]
     top: float = Field(allow_inf_nan=False)
     loops: list[PayloadShapeLoop] = Field(min_length=1)
 
@@ -576,7 +576,7 @@ class PayloadPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     parts: list[PayloadPlanPart] = []
-    # Leg outlines participate in the parts' hidden-line pass at their top height (SH7).
+    # Leg and fixture outlines participate in the parts' hidden-line pass at their top height.
     shapes: list[PayloadPlanShape] = []
     # Wall lengths and the rows along each face (SPEC-45); depths and clearances in 45.2.
     dimensions: list[PayloadPlanDimension] = []
