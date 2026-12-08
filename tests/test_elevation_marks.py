@@ -1,4 +1,4 @@
-"""Centreline marks in the elevation DXF (SPEC-43.3)."""
+"""Centreline marks and callouts in the elevation DXF."""
 
 import base64
 import copy
@@ -56,3 +56,24 @@ def test_marks_scale_with_the_drawing_round_trip_and_reject_an_unknown_kind():
     payload["elevations"][0]["marks"][0]["kind"] = "arrow"
     with pytest.raises(ValidationError):
         draw(payload)
+
+
+def test_callouts_draw_centred_text_and_arc_leaders_and_validate_the_payload_dt5_1():
+    payload = _payload(plot_scale=24)
+    callout = {
+        "runId": "r1", "text": "LIGHT RAIL", "x": 30, "z": 42.375,
+        "leader": {"x1": 30, "z1": 44.25, "x2": 36, "z2": 53.25},
+    }
+    payload["elevations"][0]["callouts"] = [callout]
+    doc = _dxf(payload)
+    [label] = doc.modelspace().query('TEXT[layer=="NOTES"]')
+    assert (label.dxf.text, label.dxf.style, label.dxf.height) == ("LIGHT RAIL", "FF_TEXT", 2.25)
+    align, point, _ = label.get_placement()
+    assert (align, tuple(point)[:2]) == (TextEntityAlignment.MIDDLE_CENTER, (30, 42.375))
+    [leader] = doc.modelspace().query('LWPOLYLINE[layer=="NOTES"]')
+    assert [tuple(point) for point in leader.get_points("xyb")] == [(30, 44.25, 0.3), (36, 53.25, 0)]
+    assert doc.layers.has_entry("NOTES")
+    for invalid in ({**callout, "unknown": True}, {**callout, "text": "X" * 25}):
+        payload["elevations"][0]["callouts"] = [invalid]
+        with pytest.raises(ValidationError):
+            draw(payload)

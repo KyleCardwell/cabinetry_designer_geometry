@@ -20,6 +20,7 @@ from src.dxf.writer import (
 
 from .arcs import flatten_outline
 from .logo import add_logo
+from .marks import LEADER_BULGE
 from .models import PayloadDetail, PayloadDoorSketch, PayloadSheet, PayloadSheetSpec
 from .sheet_templates import ARCH_D, SheetTemplate
 
@@ -1345,7 +1346,7 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
             leader_x = (text_left - 1 / 32 * plot_scale if label.target[0] < label.at[0]
                         else text_left + text_width + 1 / 32 * plot_scale)
             leader_y = y
-        msp.add_lwpolyline([(leader_x, leader_y, 0.3), (*point(*label.target), 0)],
+        msp.add_lwpolyline([(leader_x, leader_y, LEADER_BULGE), (*point(*label.target), 0)],
                            format="xyb", dxfattribs={"layer": "SPEC"})
     if detail.unknownAt is not None:
         msp.add_text("?", dxfattribs={

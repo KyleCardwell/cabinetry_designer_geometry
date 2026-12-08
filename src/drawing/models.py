@@ -75,6 +75,18 @@ class PayloadNote(BaseModel):
     maxWidth: float = Field(gt=0)
 
 
+class PayloadCallout(BaseModel):
+    """A run's pre-positioned text and arc-leader endpoints in wall inches (DT5.1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    runId: str = Field(min_length=1)
+    text: str = Field(min_length=1, max_length=24)
+    x: float
+    z: float
+    leader: PayloadLine
+
+
 class PayloadStrip(BaseModel):
     """A horizontal slice of a band that hides and is hidden at its own depth (SPEC-D7)."""
 
@@ -455,6 +467,8 @@ class PayloadElevation(BaseModel):
     partNumbers: list[PayloadPartNumber] = []
     # Pre-positioned notes (SL4), each naming a part in this elevation.
     notes: list[PayloadNote] = []
+    callouts: list[PayloadCallout] = []
+    """Pre-positioned run callouts drawn on NOTES after the part notes (DT5.1)."""
 
     @model_validator(mode="after")
     def check_trim_bounds(self):

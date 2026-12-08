@@ -11,7 +11,7 @@ from src.projection.hlr import EPSILON, HlrShape, hidden_line_removal, rect_poly
 
 from .arcs import flatten_outline, rejoin_arcs
 from .dimensions import DEFAULT_PLOT_SCALE, add_dimensions
-from .marks import add_marks
+from .marks import add_callouts, add_marks
 from .models import PayloadElevation, PayloadRoom
 from .part_numbers import add_part_numbers
 
@@ -201,7 +201,7 @@ def make_elevation_doc(
     doc = create_dxf_document(
         include_accessories=any(record.kind == "accessory" for record in elevation.shapes),
         include_legs=any(record.kind == "leg" for record in elevation.shapes),
-        include_notes=bool(elevation.notes),
+        include_notes=bool(elevation.notes or elevation.callouts),
     )
     add_dimstyle(doc, plot_scale)
     # Dashes 1/4" and gaps 1/8" on paper at any plot scale (SPEC-43.1): DASHED is 1/2" + 1/4" at LTSCALE 1.
@@ -445,6 +445,7 @@ def make_elevation_doc(
                 height=h,
                 dxfattribs={"layer": "NOTES", "style": TEXT_STYLE, "width": width_factor},
             ).set_placement((note.x, note.z), align=TextEntityAlignment.MIDDLE_CENTER)
+    add_callouts(modelspace, elevation.callouts, plot_scale)
     frame_drawing(doc, plot_scale)
     doc.update_extents()
     return doc
