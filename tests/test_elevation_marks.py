@@ -72,6 +72,7 @@ def test_callouts_draw_centred_text_and_arc_leaders_and_validate_the_payload_dt5
     assert (align, tuple(point)[:2]) == (TextEntityAlignment.MIDDLE_CENTER, (30, 42.375))
     [leader] = doc.modelspace().query('LWPOLYLINE[layer=="NOTES"]')
     assert [tuple(point) for point in leader.get_points("xyb")] == [(30, 44.25, 0.3), (36, 53.25, 0)]
+    assert (label.dxf.color, leader.dxf.color) == (5, 5)
     assert doc.layers.has_entry("NOTES")
     for invalid in ({**callout, "unknown": True}, {**callout, "text": "X" * 25}):
         payload["elevations"][0]["callouts"] = [invalid]

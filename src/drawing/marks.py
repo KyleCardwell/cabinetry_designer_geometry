@@ -6,6 +6,7 @@ from src.dxf.writer import DIMSTYLE_PAPER, TEXT_STYLE
 
 
 LEADER_BULGE = 0.3
+CALLOUT_COLOR = 5  # ACI blue: callout text and leaders (Kyle 2026-12-08)
 
 
 def add_marks(modelspace, marks, plot_scale) -> None:
@@ -29,10 +30,10 @@ def add_callouts(modelspace, callouts, plot_scale) -> None:
         modelspace.add_text(
             callout.text,
             height=DIMSTYLE_PAPER["dimtxt"] * plot_scale,
-            dxfattribs={"layer": "NOTES", "style": TEXT_STYLE},
+            dxfattribs={"layer": "NOTES", "style": TEXT_STYLE, "color": CALLOUT_COLOR},
         ).set_placement((callout.x, callout.z), align=TextEntityAlignment.MIDDLE_CENTER)
         leader = callout.leader
         modelspace.add_lwpolyline(
             [(leader.x1, leader.z1, LEADER_BULGE), (leader.x2, leader.z2, 0)],
-            format="xyb", dxfattribs={"layer": "NOTES"},
+            format="xyb", dxfattribs={"layer": "NOTES", "color": CALLOUT_COLOR},
         )
