@@ -1096,11 +1096,24 @@ def _sketch_layout(sketch: PayloadDoorSketch) -> _SketchLayout:
                          and text_left + width > (top_dims[0].start - bounds[0]) * 0.5):
             y = max(y, 3 / 16, top_text + 1 / 32)
         pad = 1 / 16
-        while any(text_left - pad < x1 and text_left + width + pad > x0
-                  and y < y1 and y + 1 / 8 > y0 for x0, y0, x1, y1 in label_boxes):
-            y += 5 / 32
-        label_boxes.append((text_left - pad, y, text_left + width + pad, y + 1 / 8))
-        layout.labels.append((x if centered else 0, y,
+        open_edge = (sketch.openX - bounds[0]) * 0.5
+        while True:
+            # Try the smallest rightward slide on this row before raising the label.
+            shifted_left = text_left
+            while overlaps := [
+                x1 for x0, y0, x1, y1 in label_boxes
+                if shifted_left < x1 + pad and shifted_left + width + pad > x0
+                and y < y1 and y + 1 / 8 > y0
+            ]:
+                shifted_left = max(overlaps) + pad
+                if shifted_left - text_left > 1 / 2 or shifted_left + width > open_edge:
+                    y += 5 / 32
+                    break
+            else:
+                text_left = shifted_left
+                break
+        label_boxes.append((text_left, y, text_left + width, y + 1 / 8))
+        layout.labels.append((text_left + width / 2 if centered else text_left, y,
                               TextEntityAlignment.CENTER if centered else TextEntityAlignment.LEFT))
         layout.top = max(layout.top, y + 1 / 8)
     return layout
@@ -1194,7 +1207,8 @@ def _draw_door_sketch(doc: Drawing, sketch: PayloadDoorSketch, layout: _SketchLa
             offset = -1 / 4 if left_side else 3 / 16
             base = (p1[0] + offset * plot_scale, p1[1])
             angle = 90
-        overrides = {"dimlfac": 1 / k, "dimtih": 1, "dimtoh": 1, "dimtix": 1}
+        overrides = {"dimlfac": 1 / k, "dimtih": 1, "dimtoh": 1, "dimtix": 1,
+                     "dimtsz": doc.dimstyles.get(DIMSTYLE).dxf.dimtsz / 2}
         if index in layout.shared_ticks:
             overrides.update(suppress_arrow1=True, dimse1=1)
         override = msp.add_linear_dim(

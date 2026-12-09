@@ -14,7 +14,8 @@ from pydantic import ValidationError
 from pypdf import PdfReader
 
 from src.drawing.bundle import draw, room_sheet_views
-from src.drawing.models import DrawingPayload, PayloadDetail, PayloadSheet
+from src.drawing.dimensions import add_dimensions
+from src.drawing.models import DrawingPayload, PayloadDetail, PayloadDimension, PayloadSheet
 from src.drawing.pdf import fit_page
 from src.drawing.sheet import (
     Arrangement, BlockItem, DetailGroup, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
@@ -607,7 +608,7 @@ def test_style_labels_identify_sketch_rows_and_require_matching_counts_dt4_2_1()
         PayloadSheet(**SHEET, spec={**spec, "doorLabels": ["A", "B"]})
 
 
-def test_door_section_profile_labels_and_centred_dimension_lines_sl4_5():
+def test_door_section_profile_labels_and_centred_dimensions_with_half_size_ticks_dt8():
     spec = {**FULL_SPEC, "doorDetail": ["B: 110 - SQUARE EDGE"], "doorSketches": [_five_piece_sketch()]}
     doc = make_sheet_doc([], PayloadSheet(**SHEET, spec=spec), 24)
     box_left, box_top = -420, 266.25
@@ -620,6 +621,13 @@ def test_door_section_profile_labels_and_centred_dimension_lines_sl4_5():
                for a, b in segments)
     dims = list(doc.modelspace().query('DIMENSION[layer=="SPEC"]'))
     assert len(dims) == 3
+    style = doc.dimstyles.get("FF")
+    assert style.dxf.dimtsz == 1 / 16
+    add_dimensions(doc.modelspace(), [PayloadDimension(
+        row="overall", kind="overall", start=0, end=36, base=0, at=-6, text='36"',
+    )])
+    elevation_dim, = doc.modelspace().query('DIMENSION[layer=="DIMENSIONS"]')
+    assert elevation_dim.override().get("dimtsz") == style.dxf.dimtsz
     for dim, text, midpoint, angle in [
         (dims[0], '13/16"', (left - 6, top - 4.875), 90),
         (dims[1], '1/2"', (left + 72 + 4.5, top - 6.75), 90),
@@ -627,6 +635,8 @@ def test_door_section_profile_labels_and_centred_dimension_lines_sl4_5():
     ]:
         assert dim.dxf.text == "<>"
         assert dim.dxf.dimstyle == "FF"
+        assert dim.override().get("dimtsz") == style.dxf.dimtsz / 2 == 1 / 32
+        assert dim.override().get("dimtxt") == 3 / 32
         assert dim.override().get("dimlfac") == pytest.approx(1 / 12)
         assert dim.override().get("dimtih") == dim.override().get("dimtoh") == 1
         assert dim.override().get("dimtix") == 1
@@ -761,13 +771,35 @@ def test_door_sketch_payload_requires_matching_rows_closed_loops_and_valid_spans
         }]})
 
 
-def test_overlapping_profile_labels_raise_the_later_label_sl4_3():
+@pytest.mark.parametrize("texts, overlap", [
+    (('5/16" FLUSH BEAD', "SQUARE"), 1 / 4),
+    (("FIRST", "SECOND"), None),
+], ids=["slides within limit", "stacks beyond limit"])
+def test_overlapping_profile_labels_slide_before_stacking_dt8(texts, overlap):
+    font = fonts.make_font(TEXT_FONT, 1 / 8)
+    widths = [font.text_width(text) for text in texts]
+    # Measure the small overlap so this anchor is independent of installed fonts.
+    spans = [0, (widths[0] + widths[1] / 2 - overlap) * 2] if overlap else [2.95, 2.95]
     sketch = {**_five_piece_sketch(), "labels": [
-        {"text": text, "x0": 2.9, "x1": 3, "top": 0} for text in ("FIRST", "SECOND")
+        {"text": text, "x0": x, "x1": x, "top": 0} for text, x in zip(texts, spans)
     ]}
     doc = make_sheet_doc([], PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorSketches": [sketch]}), 24)
     labels = {e.dxf.text: e for e in doc.modelspace().query('TEXT[layer=="SPEC"]')}
-    assert labels["SECOND"].dxf.insert.y - labels["FIRST"].dxf.insert.y == pytest.approx(3.75)
+    first_alignment, first, _ = labels[texts[0]].get_placement()
+    second_alignment, second, _ = labels[texts[1]].get_placement()
+    assert second_alignment == TextEntityAlignment.CENTER
+    if overlap:
+        assert first_alignment == TextEntityAlignment.LEFT
+        assert first.y == pytest.approx(second.y)
+        assert second.x - (first.x + spans[1] / 2 * 24) == pytest.approx((overlap + 1 / 16) * 24)
+        assert second.x - widths[1] / 2 * 24 - (first.x + widths[0] * 24) == pytest.approx(1 / 16 * 24)
+        assert second.x + widths[1] / 2 * 24 <= first.x + sketch["openX"] / 2 * 24
+        sketch_top = max(p[1] for segment in _section_segments(doc) for p in segment)
+        assert first.y == pytest.approx(sketch_top + 1 / 32 * 24)
+    else:
+        assert (widths[0] + widths[1]) / 2 + 1 / 16 > 1 / 2
+        assert second.x == pytest.approx(first.x)
+        assert second.y - first.y == pytest.approx(5 / 32 * 24)
 
 
 @pytest.mark.parametrize("c_size, b_size, rows, expected", [
