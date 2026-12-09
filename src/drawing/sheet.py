@@ -850,8 +850,9 @@ def choose_detail_groups(
     def variants(count):
         for rank, rows in enumerate(detail_group_shapes(count)):
             for place in ("tucked", "right", "left", "wide_right", "wide_left"):
-                if place == "tucked" or len(rows) == 1:
-                    yield DetailGroup(place, count, rows), rank
+                # Side groups may stack rows too, so a tall block can keep its details
+                # beside the box within the views' width (DT1.6).
+                yield DetailGroup(place, count, rows), rank
 
     candidates = [((group,), (rank,), n) for group, rank in variants(n)]
     for k in range(1, n):

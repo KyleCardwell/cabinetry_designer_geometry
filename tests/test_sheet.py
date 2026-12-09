@@ -1411,3 +1411,18 @@ def test_spreading_recentres_the_box_and_keeps_side_groups_half_an_inch_away_dt1
         else:
             group_width, _ = detail_group_size(details, (count,), 24)
             assert spread.spec_origin[0] - spread.details[0][0] - group_width == pytest.approx(12)
+
+
+def test_side_groups_may_stack_rows_beside_the_box_to_stay_within_the_views_dt1_6():
+    scale = 24
+    items = _detail_room_items([(15, 16)])
+    box = (5.5 * scale, 2 * scale)
+    details = [(2.6 * scale, 2 * scale)] * 4
+    arrangement = Arrangement(((0,),))
+    groups = choose_detail_groups(items, 793.5, scale, box, details, arrangement)
+    assert [(group.place, group.rows) for group in groups] == [("right", (2, 2))]
+    layout = layout_room_block(items, (0, 0), 793.5, scale, box,
+                               Arrangement(arrangement.rows, details=groups), details=details)
+    assert layout.width / scale == pytest.approx(15)
+    assert layout.spec_origin[0] / scale == pytest.approx(3.3)
+    assert layout.height / scale == pytest.approx(19.15625 + 1.96875)
