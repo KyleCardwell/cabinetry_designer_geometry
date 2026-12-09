@@ -215,7 +215,7 @@ def test_plan_circle_anchor_rejoins_arcs_clips_by_height_and_reaches_pdf(monkeyp
     assert sorted(rendered) == ["ARC", "ARC", "LINE", "LINE", "LINE", "LINE"]
 
 
-def test_leg_loop_opacity_and_plan_payload_validation():
+def test_leg_loop_opacity_and_payload_kind_validation_pl3():
     # Inner closed loops do not punch holes; open paths do not create opaque area
     # or an implicit closing edge. This applies in both projections.
     inner = _rectangle(11, 10, 1, 1)
@@ -247,6 +247,12 @@ def test_leg_loop_opacity_and_plan_payload_validation():
             PayloadPlan.model_validate({"shapes": [{**shape, **change}]})
     with pytest.raises(ValidationError):
         PayloadPlanPart.model_validate({**CABINET, "kind": "leg"})
+    for payload in (
+        _payload(parts=[{**LEG, "kind": "sink"}]),
+        _payload(parts=[LEG], shapes=[_record(kind="sink")]),
+    ):
+        with pytest.raises(ValidationError):
+            DrawingPayload.model_validate(payload)
 
 
 def test_no_leg_anchor_keeps_payload_and_dxf_bytes_without_legs_layer(monkeypatch):
@@ -293,3 +299,32 @@ def test_plan_shapes_use_kind_layers_and_hide_lower_part_edges_pl2(kind, layer, 
     assert _segments(clipped, layer) == _normalized(_edges(loop))
     with pytest.raises(ValidationError):
         PayloadPlan.model_validate({"shapes": [{**shape, "kind": "sink"}]})
+
+
+@pytest.mark.parametrize("z,height,front,top_edges", [
+    (36, 5, 22.625, [((0, 34.5), (60, 34.5))]),
+    (30, 11, 30, [((0, 34.5), (20, 34.5)), ((40, 34.5), (60, 34.5))]),
+])
+def test_elevation_fixture_loops_use_fixtures_layer_and_hide_deeper_cabinets_pl3(
+    z, height, front, top_edges,
+):
+    cabinet = {
+        "id": "cabinet", "kind": "cabinet", "x": 0, "z": 4,
+        "width": 60, "height": 30.5, "back": 0, "front": 24,
+        "coversBoxEdges": False,
+    }
+    fixture = {
+        **LEG, "id": "sink:C", "kind": "fixture", "runId": "run",
+        "x": 20, "z": z, "width": 20, "height": height,
+        "back": front - 16, "front": front,
+    }
+    loop = _rectangle(20, z, 20, height)
+    shape = {"partId": "sink:C", "kind": "fixture", "depth": 0, "loops": [loop]}
+    doc = _doc(_payload(parts=[cabinet, fixture], shapes=[shape]))
+    assert _segments(doc, "FIXTURES") == _normalized(_edges(loop))
+    assert _segments(doc, "CABINETS") == _normalized([
+        ((0, 4), (60, 4)), ((0, 4), (0, 34.5)), ((60, 4), (60, 34.5)),
+        *top_edges,
+    ])
+    layer = doc.layers.get("FIXTURES")
+    assert (layer.dxf.color, layer.dxf.linetype, layer.dxf.lineweight) == (7, "CONTINUOUS", 13)

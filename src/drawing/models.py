@@ -104,6 +104,7 @@ class PayloadPart(BaseModel):
     x/z/width/height rectangle as its bounds. Bulge belongs to the next segment
     (including closure), is tan(sweep / 4), positive counter-clockwise, and rounded
     to six places. Omitted bulges are straight; arcs are at most 180 degrees.
+    Fixture parts use shape loops for their elevation outline and occlusion.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -114,7 +115,7 @@ class PayloadPart(BaseModel):
         "toe_kick", "furniture_base", "countertop", "top_mold", "crown",
         "light_rail", "light_trough", "bottom_cap", "corbels",
         "wall_end_panel", "opening", "casing", "soffit", "recess", "projection", "wing_wall",
-        "section", "profile", "leg",
+        "section", "profile", "leg", "fixture",
     ]
     runId: str | None = None
     x: float
@@ -333,16 +334,16 @@ class PayloadShapeBlock(BaseModel):
 
 
 class PayloadShape(BaseModel):
-    """Accessory or leg loops with optional block insertion metadata.
+    """Accessory, leg or fixture loops with optional block insertion metadata.
 
     Accessory outer loops hide deeper shapes of their own part using depth.
-    Leg outer loops hide all geometry behind their part's front.
+    Leg and fixture outer loops hide all geometry behind their part's front.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     partId: str = Field(min_length=1)
-    kind: Literal["accessory", "leg"]
+    kind: Literal["accessory", "leg", "fixture"]
     depth: float = Field(allow_inf_nan=False)
     loops: list[PayloadShapeLoop] = Field(min_length=1)
     block: PayloadShapeBlock | None = None
@@ -461,7 +462,7 @@ class PayloadElevation(BaseModel):
     glassMarks: list[PayloadGlassMark] = []
     # Pull outlines per part (SPEC-HP5); each names a part in this elevation.
     pulls: list[PayloadPull] = []
-    # Accessory and leg loops per part (SPEC-SH4, SH7), optional in payload v1.
+    # Accessory, leg and fixture loops per part (SPEC-SH4, SH7, PL3), optional in payload v1.
     shapes: list[PayloadShape] = []
     # Pre-positioned badges in drawing inches (SPEC-50.13), always exported.
     partNumbers: list[PayloadPartNumber] = []

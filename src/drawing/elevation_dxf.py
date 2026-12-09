@@ -44,6 +44,7 @@ KIND_LAYERS = {
     "profile": "CABINETS",
     "accessory": "ACCESSORIES",
     "leg": "LEGS",
+    "fixture": "FIXTURES",
 }
 
 # Kinds drawn hatched where they show (SPEC-42.2): a neighbour cut where it meets this wall face.
@@ -201,6 +202,7 @@ def make_elevation_doc(
     doc = create_dxf_document(
         include_accessories=any(record.kind == "accessory" for record in elevation.shapes),
         include_legs=any(record.kind == "leg" for record in elevation.shapes),
+        include_fixtures=any(record.kind == "fixture" for record in elevation.shapes),
         include_notes=bool(elevation.notes or elevation.callouts),
     )
     add_dimstyle(doc, plot_scale)
@@ -348,7 +350,7 @@ def make_elevation_doc(
             front=part.front,
             drop_hidden=True,
             lines=segments,
-            opaque=record.kind == "leg",
+            opaque=record.kind in {"leg", "fixture"},
             outlined=False,
             group=part.id if record.kind == "accessory" else None,
             group_front=-record.depth if record.kind == "accessory" else 0,
