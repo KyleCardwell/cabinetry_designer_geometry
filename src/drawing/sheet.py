@@ -58,6 +58,8 @@ VERIFY_TEXT_HEIGHT = 1 / 4
 DETAIL_VERIFY_ALLOWANCE = 3 / 8
 SPEC_VERIFY_ALLOWANCE = 3 / 8
 SKETCH_LABEL_HEIGHT = 3 / 32
+SKETCH_LABEL_GAP = 3 / 16  # clear space between labels on one line (DT8.3)
+SKETCH_LABEL_SCOOT = 1 / 4  # next label may slide this far before the earlier one wraps (DT8.3)
 GRID = 0.25
 CLEAR_CELLS = 2
 
@@ -1098,7 +1100,7 @@ def _sketch_layout(sketch: PayloadDoorSketch) -> _SketchLayout:
             y = max(y, 3 / 16, top_text + 1 / 32)
         natural_labels.append((label.text, text_left, y, width, centered))
 
-    pad = 1 / 16
+    pad = SKETCH_LABEL_GAP
     line_pitch = 1.5 * SKETCH_LABEL_HEIGHT
     wrapped_labels = []
     for index, (text, text_left, y, width, centered) in enumerate(natural_labels):
@@ -1106,9 +1108,10 @@ def _sketch_layout(sketch: PayloadDoorSketch) -> _SketchLayout:
         words = text.split()
         if len(words) > 1 and index + 1 < len(natural_labels):
             _, next_left, next_y, next_width, _ = natural_labels[index + 1]
-            if (text_left < next_left + next_width + pad and text_left + width + pad > next_left
+            if (text_left < next_left + next_width + pad
+                    and text_left + width + pad > next_left + SKETCH_LABEL_SCOOT
                     and y < next_y + SKETCH_LABEL_HEIGHT and y + SKETCH_LABEL_HEIGHT > next_y):
-                available = next_left - pad - text_left
+                available = next_left + SKETCH_LABEL_SCOOT - pad - text_left
                 lines = []
                 for word in words:
                     if lines and font.text_width(f"{lines[-1]} {word}") <= available:

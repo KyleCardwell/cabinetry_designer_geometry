@@ -777,7 +777,7 @@ def test_door_sketch_payload_requires_matching_rows_closed_loops_and_valid_spans
     (('5/16" FLUSH BEAD', "SQUARE"), 1),
     (("FIRSTPROFILE", "SECONDPROFILE"), None),
 ], ids=["nudges outside label left", "wraps before next label stacks", "stacks single words beyond limit"])
-def test_profile_labels_nudge_and_wrap_before_sliding_or_stacking_dt8_1(texts, next_x):
+def test_profile_labels_nudge_scoot_and_wrap_before_stacking_dt8_1_dt8_3(texts, next_x):
     font = fonts.make_font(TEXT_FONT, 3 / 32)
     widths = [font.text_width(text) for text in texts]
     spans = [(-5 / 16, 0), (next_x, next_x)] if next_x else [(2.95, 2.95)] * 2
@@ -794,7 +794,7 @@ def test_profile_labels_nudge_and_wrap_before_sliding_or_stacking_dt8_1(texts, n
         if next_x == 1:
             assert len(bead_lines) >= 2
         else:
-            assert 1 <= len(bead_lines) <= 2
+            assert len(bead_lines) == 1  # SQUARE scoots right instead (DT8.3)
         for line in bead_lines:
             alignment, at, _ = line.get_placement()
             assert alignment == TextEntityAlignment.LEFT
@@ -805,7 +805,7 @@ def test_profile_labels_nudge_and_wrap_before_sliding_or_stacking_dt8_1(texts, n
         bottom = bead_lines[-1].get_placement()[1]
         assert second.y == pytest.approx(bottom.y)
         bead_right = max(e.get_placement()[1].x + font.text_width(e.dxf.text) * 24 for e in bead_lines)
-        assert second.x - widths[1] / 2 * 24 >= bead_right + 1 / 16 * 24 - 1e-6
+        assert second.x - widths[1] / 2 * 24 >= bead_right + 3 / 16 * 24 - 1e-6
         assert second.x >= -403.5 + next_x / 2 * 24
         sketch_top = max(p[1] for segment in _section_segments(doc) for p in segment)
         assert bottom.y == pytest.approx(sketch_top + 1 / 32 * 24)
