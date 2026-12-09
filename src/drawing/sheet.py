@@ -57,6 +57,7 @@ SPEC_GAP = 0.5
 VERIFY_TEXT_HEIGHT = 1 / 4
 DETAIL_VERIFY_ALLOWANCE = 3 / 8
 SPEC_VERIFY_ALLOWANCE = 3 / 8
+SKETCH_LABEL_HEIGHT = 1 / 16
 GRID = 0.25
 CLEAR_CELLS = 2
 
@@ -1042,7 +1043,7 @@ class _SketchLayout:
     bounds: tuple[float, float, float, float]
     outside_text: dict[int, tuple[float, float]]
     shared_ticks: set[int]
-    labels: list[tuple[float, float, TextEntityAlignment]]
+    labels: list[list[tuple[str, float, float, TextEntityAlignment]]]
     top: float
     bottom: float
 
@@ -1084,26 +1085,53 @@ def _sketch_layout(sketch: PayloadDoorSketch) -> _SketchLayout:
                 top_text = max(top_text, y + 3 / 64)
 
     top_dims = [dim for dim in sketch.dims if dim.side == "top"]
-    font = fonts.make_font(TEXT_FONT, 1 / 8)
-    label_boxes = []
+    font = fonts.make_font(TEXT_FONT, SKETCH_LABEL_HEIGHT)
+    natural_labels = []
     for label in sketch.labels:
         x = ((label.x0 + label.x1) / 2 - bounds[0]) * 0.5
         width = font.text_width(label.text)
         centered = x - width / 2 >= 0
-        text_left = x - width / 2 if centered else 0
+        text_left = max(x - width / 2, -1 / 4)
         y = (label.top - bounds[3]) * 0.5 + 1 / 32
         if top_dims and (text_left < (top_dims[-1].end - bounds[0]) * 0.5
                          and text_left + width > (top_dims[0].start - bounds[0]) * 0.5):
             y = max(y, 3 / 16, top_text + 1 / 32)
-        pad = 1 / 16
-        open_edge = (sketch.openX - bounds[0]) * 0.5
+        natural_labels.append((label.text, text_left, y, width, centered))
+
+    pad = 1 / 16
+    line_pitch = 3 / 32
+    wrapped_labels = []
+    for index, (text, text_left, y, width, centered) in enumerate(natural_labels):
+        lines = [text]
+        words = text.split()
+        if len(words) > 1 and index + 1 < len(natural_labels):
+            _, next_left, next_y, next_width, _ = natural_labels[index + 1]
+            if (text_left < next_left + next_width + pad and text_left + width + pad > next_left
+                    and y < next_y + SKETCH_LABEL_HEIGHT and y + SKETCH_LABEL_HEIGHT > next_y):
+                available = next_left - pad - text_left
+                lines = []
+                for word in words:
+                    if lines and font.text_width(f"{lines[-1]} {word}") <= available:
+                        lines[-1] += f" {word}"
+                    else:
+                        lines.append(word)
+                wrapped_width = max(font.text_width(line) for line in lines)
+                if centered:
+                    text_left += (width - wrapped_width) / 2
+                width = wrapped_width
+        wrapped_labels.append((lines, text_left, y, width, centered))
+
+    label_boxes = []
+    open_edge = (sketch.openX - bounds[0]) * 0.5
+    for lines, text_left, y, width, centered in wrapped_labels:
+        height = len(lines) * line_pitch if len(lines) > 1 else SKETCH_LABEL_HEIGHT
         while True:
             # Try the smallest rightward slide on this row before raising the label.
             shifted_left = text_left
             while overlaps := [
                 x1 for x0, y0, x1, y1 in label_boxes
                 if shifted_left < x1 + pad and shifted_left + width + pad > x0
-                and y < y1 and y + 1 / 8 > y0
+                and y < y1 and y + height > y0
             ]:
                 shifted_left = max(overlaps) + pad
                 if shifted_left - text_left > 1 / 2 or shifted_left + width > open_edge:
@@ -1112,10 +1140,14 @@ def _sketch_layout(sketch: PayloadDoorSketch) -> _SketchLayout:
             else:
                 text_left = shifted_left
                 break
-        label_boxes.append((text_left, y, text_left + width, y + 1 / 8))
-        layout.labels.append((text_left + width / 2 if centered else text_left, y,
-                              TextEntityAlignment.CENTER if centered else TextEntityAlignment.LEFT))
-        layout.top = max(layout.top, y + 1 / 8)
+        label_boxes.append((text_left, y, text_left + width, y + height))
+        layout.labels.append([
+            (text, text_left + width / 2 if centered else text_left,
+             y + (len(lines) - index - 1) * line_pitch,
+             TextEntityAlignment.CENTER if centered else TextEntityAlignment.LEFT)
+            for index, text in enumerate(lines)
+        ])
+        layout.top = max(layout.top, y + height)
     return layout
 
 
@@ -1187,11 +1219,12 @@ def _draw_door_sketch(doc: Drawing, sketch: PayloadDoorSketch, layout: _SketchLa
         msp.add_lwpolyline([
             (*point(*p[:2]), p[2] if len(p) == 3 else 0) for p in loop.points
         ], format="xyb", close=True, dxfattribs={"layer": "SPEC"})
-    label_height = 1 / 8 * plot_scale
-    for label, (x, y, alignment) in zip(sketch.labels, layout.labels):
-        msp.add_text(label.text, dxfattribs={
-            "layer": "SPEC", "style": TEXT_STYLE, "height": label_height,
-        }).set_placement((left + x * plot_scale, sketch_top + y * plot_scale), align=alignment)
+    label_height = SKETCH_LABEL_HEIGHT * plot_scale
+    for lines in layout.labels:
+        for text, x, y, alignment in lines:
+            msp.add_text(text, dxfattribs={
+                "layer": "SPEC", "style": TEXT_STYLE, "height": label_height,
+            }).set_placement((left + x * plot_scale, sketch_top + y * plot_scale), align=alignment)
 
     for index, dim in enumerate(sketch.dims):
         if dim.side in ("bottom", "top"):
