@@ -523,10 +523,10 @@ def _top_chain_sketch():
 
 
 @pytest.mark.parametrize("sketches, expected", [
-    ([_five_piece_sketch()], (132, 51.087)),
-    ([_top_chain_sketch()], (132, 54.837)),
-    ([_top_chain_sketch(), _slab_sketch()], (132, 69.837)),
-    ([None, _five_piece_sketch()], (132, 59.337)),
+    ([_five_piece_sketch()], (132, 51.837)),
+    ([_top_chain_sketch()], (132, 55.587)),
+    ([_top_chain_sketch(), _slab_sketch()], (132, 70.587)),
+    ([None, _five_piece_sketch()], (132, 60.087)),
     ([_slab_sketch()], (132, 48)),
     ([], (132, 48)),
 ])
@@ -536,9 +536,9 @@ def test_spec_box_sizes_follow_detail_content_and_minimum_height_sl4_5(sketches,
 
 
 @pytest.mark.parametrize("cases", [[
-    ([_five_piece_sketch()], [], (132, 51.087)),
-    ([_five_piece_sketch()], ["Door Detail:"], (132, 51.087)),
-    ([_top_chain_sketch(), _slab_sketch()], ["Door Detail:", "Drawer Detail:"], (132, 77.337)),
+    ([_five_piece_sketch()], [], (132, 51.837)),
+    ([_five_piece_sketch()], ["Door Detail:"], (132, 51.837)),
+    ([_top_chain_sketch(), _slab_sketch()], ["Door Detail:", "Drawer Detail:"], (132, 78.087)),
     ([_five_piece_sketch()], ["Door Detail:", "Drawer Detail:"], None),
 ]])
 def test_door_headings_title_each_row_and_match_detail_counts_dt8(cases):
@@ -575,7 +575,7 @@ def test_door_headings_title_each_row_and_match_detail_counts_dt8(cases):
             assert rows[0][1] - rows[0][3].top == pytest.approx(rows[0][4] + 3 / 16)
             if len(headings) == 2:
                 first_bottom = (rows[0][1] - rows[0][3].bottom) * 24
-                assert first_bottom == pytest.approx(50.337)
+                assert first_bottom == pytest.approx(51.087)
                 second_down = top - titles[1].get_placement()[1].y
                 assert second_down == pytest.approx(first_bottom + 9)
                 assert second_down == pytest.approx(rows[1][4] * 24)
@@ -612,7 +612,7 @@ def test_door_section_profile_labels_and_centred_dimensions_with_half_size_ticks
     spec = {**FULL_SPEC, "doorDetail": ["B: 110 - SQUARE EDGE"], "doorSketches": [_five_piece_sketch()]}
     doc = make_sheet_doc([], PayloadSheet(**SHEET, spec=spec), 24)
     box_left, box_top = -420, 266.25
-    left, top = box_left + 16.5, box_top - 1.39425 * 24
+    left, top = box_left + 16.5, box_top - 1.4255 * 24
     segments = list(_section_segments(doc))
     assert not any(abs(a[0] - (left + 72)) < 1e-6 and abs(b[0] - (left + 72)) < 1e-6
                    for a, b in segments)
@@ -658,17 +658,17 @@ def test_door_section_profile_labels_and_centred_dimensions_with_half_size_ticks
         assert any(a > midpoint[1 - axis] for a, b in spans)
     texts = {e.dxf.text: e for e in doc.modelspace().query('TEXT[layer=="SPEC"]')}
     assert not any("110" in value or "B:" in value for value in texts)
-    label_font = fonts.make_font(TEXT_FONT, 1 / 16 * 24)
+    label_font = fonts.make_font(TEXT_FONT, 3 / 32 * 24)
     for name, x, alignment in [("E1", left - label_font.text_width("E1") / 2, TextEntityAlignment.LEFT),
                                 ("STEP BEVEL", left + 2.8125 * 12, TextEntityAlignment.CENTER)]:
         label = texts[name]
         assert label.get_placement()[0] == alignment
         assert tuple(label.get_placement()[1])[:2] == pytest.approx((x, top + .75))
         assert label.dxf.style == TEXT_STYLE
-        assert label.dxf.height == 1.5
-    assert (box_top - 1.113 * 24) - (top + .75 + 1.5) == pytest.approx(3 / 16 * 24)
+        assert label.dxf.height == 2.25
+    assert (box_top - 1.113 * 24) - (top + .75 + 2.25) == pytest.approx(3 / 16 * 24)
     bottom_text, = doc.blocks[dims[2].dxf.geometry].query("MTEXT")
-    assert bottom_text.dxf.insert.y - 3 / 64 * 24 - (box_top - 51.087) == pytest.approx(3 / 16 * 24)
+    assert bottom_text.dxf.insert.y - 3 / 64 * 24 - (box_top - 51.837) == pytest.approx(3 / 16 * 24)
     doc = make_sheet_doc([], PayloadSheet(**SHEET, spec={**FULL_SPEC, "doorSketches": [_slab_sketch()]}), 24)
     assert max(p[1] for segment in _section_segments(doc) for p in segment) == pytest.approx(box_top - 1.369 * 24)
     # Applied profiles keep true bulges and contribute to the placement bounds.
@@ -727,7 +727,7 @@ def test_door_section_boundary_follows_profile_cut_sl4_5():
     spec = {**FULL_SPEC, "doorDetail": ["FIVE PIECE", "SLAB"],
             "doorSketches": [_five_piece_sketch(), slab]}
     doc = make_sheet_doc([], PayloadSheet(**SHEET, spec=spec), 24)
-    left, top = -403.5, 266.25 - 2.191125 * 24
+    left, top = -403.5, 266.25 - 2.222375 * 24
     segments = list(_section_segments(doc))
     for a, b in [((left, top - 3), (left + 3, top - 3)),
                  ((left + 3, top - 3), (left + 3, top))]:
@@ -778,7 +778,7 @@ def test_door_sketch_payload_requires_matching_rows_closed_loops_and_valid_spans
     (("FIRSTPROFILE", "SECONDPROFILE"), None),
 ], ids=["nudges outside label left", "wraps before next label stacks", "stacks single words beyond limit"])
 def test_profile_labels_nudge_and_wrap_before_sliding_or_stacking_dt8_1(texts, next_x):
-    font = fonts.make_font(TEXT_FONT, 1 / 16)
+    font = fonts.make_font(TEXT_FONT, 3 / 32)
     widths = [font.text_width(text) for text in texts]
     spans = [(-5 / 16, 0), (next_x, next_x)] if next_x else [(2.95, 2.95)] * 2
     sketch = {**_five_piece_sketch(stile=2 + 3 / 16), "labels": [
@@ -799,9 +799,9 @@ def test_profile_labels_nudge_and_wrap_before_sliding_or_stacking_dt8_1(texts, n
             alignment, at, _ = line.get_placement()
             assert alignment == TextEntityAlignment.LEFT
             assert at.x == pytest.approx(-403.5 - 6)
-            assert line.dxf.height == 1.5
+            assert line.dxf.height == 2.25
         for upper, lower in zip(bead_lines, bead_lines[1:]):
-            assert upper.get_placement()[1].y - lower.get_placement()[1].y == pytest.approx(3 / 32 * 24)
+            assert upper.get_placement()[1].y - lower.get_placement()[1].y == pytest.approx(3.375)
         bottom = bead_lines[-1].get_placement()[1]
         assert second.y == pytest.approx(bottom.y)
         bead_right = max(e.get_placement()[1].x + font.text_width(e.dxf.text) * 24 for e in bead_lines)

@@ -57,7 +57,7 @@ SPEC_GAP = 0.5
 VERIFY_TEXT_HEIGHT = 1 / 4
 DETAIL_VERIFY_ALLOWANCE = 3 / 8
 SPEC_VERIFY_ALLOWANCE = 3 / 8
-SKETCH_LABEL_HEIGHT = 1 / 16
+SKETCH_LABEL_HEIGHT = 3 / 32
 GRID = 0.25
 CLEAR_CELLS = 2
 
@@ -1099,7 +1099,7 @@ def _sketch_layout(sketch: PayloadDoorSketch) -> _SketchLayout:
         natural_labels.append((label.text, text_left, y, width, centered))
 
     pad = 1 / 16
-    line_pitch = 3 / 32
+    line_pitch = 1.5 * SKETCH_LABEL_HEIGHT
     wrapped_labels = []
     for index, (text, text_left, y, width, centered) in enumerate(natural_labels):
         lines = [text]
