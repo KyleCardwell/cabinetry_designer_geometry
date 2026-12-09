@@ -716,9 +716,9 @@ def _detail_offsets(
 def _place_detail_groups(
     base: BlockLayout, spec_size: tuple[float, float],
     details: list[tuple[float, float]], groups: tuple[DetailGroup, ...],
-    top_left: tuple[float, float], plot_scale: float, *, title_width: float = 0,
+    top_left: tuple[float, float], plot_scale: float, *, title_width: float = 0, slide: bool = True,
 ) -> tuple[BlockLayout, list[tuple[float, float, float, float]]]:
-    """Grow the top band/sides and place groups, keeping the box over the views."""
+    """Grow the top band/sides, sliding the box and side groups into the views when they fit."""
     block_left, block_top = top_left
     box_x, box_y = base.spec_origin
     gap = .5 * plot_scale
@@ -738,6 +738,16 @@ def _place_detail_groups(
         rectangles.append((x, y, width, height))
         index += group.count
     side_rects = [rect for group, rect in zip(groups, rectangles) if group.place != "tucked"]
+    if slide and side_rects:
+        unit_left = min(box_x, *(x for x, _, _, _ in side_rects))
+        unit_right = max(box_x + spec_size[0], *(x + w for x, _, w, _ in side_rects))
+        unit_width = unit_right - unit_left
+        if unit_width <= base.width + PACK_TOLERANCE:
+            dx = min(max(unit_left, block_left), block_left + base.width - unit_width) - unit_left
+            box_x += dx
+            rectangles = [(x if group.place == "tucked" else x + dx, y, w, h)
+                          for group, (x, y, w, h) in zip(groups, rectangles)]
+            side_rects = [rect for group, rect in zip(groups, rectangles) if group.place != "tucked"]
     left = min([block_left, *(x for x, _, _, _ in side_rects)])
     right = max([block_left + base.width, *(x + w for x, _, w, _ in side_rects)])
     shift = block_left - left
@@ -754,7 +764,7 @@ def _place_detail_groups(
         inserts={name: (x + shift, y - growth) for name, (x, y) in base.inserts.items()},
         titles=[(title, (x + shift, y - growth)) for title, (x, y) in base.titles],
         spec_origin=(box_x + shift, box_y),
-        title_anchor=(base.title_anchor[0] + shift, base.title_anchor[1]),
+        title_anchor=(box_x + shift + spec_size[0] / 2, base.title_anchor[1]),
         details=tuple(origins),
     )
     return layout, rectangles
@@ -852,8 +862,11 @@ def choose_detail_groups(
     for groups, ranks, split in candidates:
         layout, rectangles = _place_detail_groups(base, spec_size, details, groups, (0, 0), plot_scale,
                                                   title_width=title_width)
-        shift = layout.spec_origin[0] - base.spec_origin[0]
-        if any(group.place in ("left", "right") and (x - shift < 0 or x - shift + w > base.width)
+        # A box slide leaves the views fixed; only overhang growth shifts them.
+        shift = (layout.spec_origin[0] - base.spec_origin[0]
+                 if layout.width > base.width + PACK_TOLERANCE else 0)
+        if any(group.place in ("left", "right")
+               and (x - shift < -PACK_TOLERANCE or x - shift + w > base.width + PACK_TOLERANCE)
                for group, (x, _, w, _) in zip(groups, rectangles)):
             continue
         wide = any(group.place.startswith("wide_") for group in groups)
@@ -921,23 +934,28 @@ def layout_room_block(
                         for dx, dy in _detail_offsets(details, (len(details),), plot_scale))
         return replace(layout, details=origins,
                        title_anchor=(x + spec_size[0] / 2, layout.title_anchor[1]))
+    slide = True
     if any(group.place == "tucked" for group in groups):
         spread_width = None
     elif spread_width is not None:
-        # A widened block includes the overhang beside the centred views. Invert
-        # that total width before asking the view layout to spread its rows.
-        target = spread_width
+        tight = _layout_room_views(items, top_left, max_width, plot_scale, spec_size, arrangement)
+        reaches = {"left": 0, "right": 0}
         index = 0
         for group in groups:
             width, _ = detail_group_size(details[index:index + group.count], group.rows, plot_scale)
-            reach = spec_size[0] / 2 + .5 * plot_scale + width
-            target = min(target, 2 * (spread_width - reach))
+            side = "left" if group.place.endswith("left") else "right"
+            reaches[side] = max(reaches[side], .5 * plot_scale + width)
             index += group.count
-        spread_width = target
+        if spec_size[0] + sum(reaches.values()) > tight.width + PACK_TOLERANCE:
+            # Overhanging units keep the centred-box inversion even if spreading
+            # makes enough room for a slide in this call.
+            slide = False
+            spread_width = min(spread_width, *(2 * (spread_width - spec_size[0] / 2 - reach)
+                                               for reach in reaches.values() if reach))
     base = _layout_room_views(items, top_left, max_width, plot_scale, spec_size,
                               arrangement, spread_width)
     return _place_detail_groups(base, spec_size, details, groups, top_left, plot_scale,
-                                title_width=title_width)[0]
+                                title_width=title_width, slide=slide)[0]
 
 
 def room_block_options(
