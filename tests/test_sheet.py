@@ -20,7 +20,7 @@ from src.drawing.sheet import (
     Arrangement, BlockItem, DetailGroup, fill_tail, layout_room_block, make_sheet_doc, sheet_scale_label,
     choose_detail_groups, detail_group_shapes, detail_group_size, detail_size, loosen_room, room_block_options,
     pack_blocks, spec_box_size, spec_header_size, spread_page, view_cells,
-    _detail_occupied_rows, _tucked_detail_spot,
+    _detail_occupied_rows, _door_detail_rows, _tucked_detail_spot,
 )
 from src.dxf.writer import (
     TEXT_FONT, TEXT_STYLE, TITLE_FONT, TITLE_STYLE, create_dxf_document, doc_to_bytes,
@@ -465,11 +465,11 @@ def test_spec_payload_requires_all_fields_and_limits_values_and_door_lines_sl4_1
     """Validate required specification keys, nullable sections and field limits (SL4.1)."""
     spec = {"wood": "", "finish": "", "doorDetail": [], "interiors": "", "drawers": ""}
     assert PayloadSheet(**SHEET, spec=spec).spec.model_dump() == {
-        **spec, "doorVerify": "", "doorSketches": [], "doorLabels": [], "details": [],
+        **spec, "doorVerify": "", "doorSketches": [], "doorLabels": [], "doorHeadings": [], "details": [],
     }
     nullable = {**spec, "interiors": None, "drawers": None}
     assert PayloadSheet(**SHEET, spec=nullable).spec.model_dump() == {
-        **nullable, "doorVerify": "", "doorSketches": [], "doorLabels": [], "details": [],
+        **nullable, "doorVerify": "", "doorSketches": [], "doorLabels": [], "doorHeadings": [], "details": [],
     }
     invalid = [
         *[{key: value for key, value in spec.items() if key != missing} for missing in spec],
@@ -532,6 +532,52 @@ def _top_chain_sketch():
 def test_spec_box_sizes_follow_detail_content_and_minimum_height_sl4_5(sketches, expected):
     spec = {**FULL_SPEC, "doorDetail": ["STYLE"] * (len(sketches) or 1), "doorSketches": sketches}
     assert spec_box_size(PayloadSheet(**SHEET, spec=spec).spec, 24) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("cases", [[
+    ([_five_piece_sketch()], [], (132, 52.587)),
+    ([_five_piece_sketch()], ["Door Detail:"], (132, 52.587)),
+    ([_top_chain_sketch(), _slab_sketch()], ["Door Detail:", "Drawer Detail:"], (132, 78.837)),
+    ([_five_piece_sketch()], ["Door Detail:", "Drawer Detail:"], None),
+]])
+def test_door_headings_title_each_row_and_match_detail_counts_dt8(cases):
+    """At scale 24 the extra row heading adds (.375 + .1875 - .25) * 24 = 7.5."""
+    for sketches, headings, expected_size in cases:
+        spec = {**FULL_SPEC, "doorDetail": ["STYLE"] * len(sketches),
+                "doorSketches": sketches}
+        if expected_size is None:
+            with pytest.raises(ValidationError, match="doorHeadings must be empty or match doorDetail length"):
+                PayloadSheet(**SHEET, spec={**spec, "doorHeadings": headings})
+            continue
+        sheet = PayloadSheet(**SHEET, spec={**spec, "doorHeadings": headings})
+        assert spec_box_size(sheet.spec, 24) == pytest.approx(expected_size)
+        doc = make_sheet_doc([], sheet, 24)
+        titles = [e for e in doc.modelspace().query('TEXT[layer=="SPEC"]')
+                  if e.dxf.text in ("Door Detail:", "Drawer Detail:", "Door/Drawer Detail:")]
+        assert [e.dxf.text for e in titles] == (headings or ["Door/Drawer Detail:"])
+        border = next(iter(doc.modelspace().query('LWPOLYLINE[layer=="SPEC"]')))
+        left = min(x for x, _ in border.get_points("xy"))
+        top = max(y for _, y in border.get_points("xy"))
+        assert tuple(titles[0].get_placement()[1]) == pytest.approx((left + 3, top - 1.113 * 24, 0))
+        for title in titles:
+            assert title.dxf.style == TITLE_STYLE
+            assert title.dxf.height == 4.5
+            assert title.get_placement()[0] == TextEntityAlignment.LEFT
+            assert 0.5 <= title.dxf.width <= 1
+        if not headings:
+            baseline_doc = make_sheet_doc([], PayloadSheet(**SHEET, spec=spec), 24)
+            assert [e.dxfattribs() for e in doc.modelspace()] == [
+                e.dxfattribs() for e in baseline_doc.modelspace()
+            ]
+        else:
+            rows, _ = _door_detail_rows(sheet.spec)
+            assert rows[0][1] - rows[0][3].top == pytest.approx(rows[0][4] + 3 / 16)
+            if len(headings) == 2:
+                first_bottom = (rows[0][1] - rows[0][3].bottom) * 24
+                assert first_bottom == pytest.approx(51.837)
+                second_down = top - titles[1].get_placement()[1].y
+                assert second_down == pytest.approx(first_bottom + 9)
+                assert second_down == pytest.approx(rows[1][4] * 24)
 
 
 def _section_segments(doc):

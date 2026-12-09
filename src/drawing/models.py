@@ -742,6 +742,8 @@ class PayloadSheetSpec(BaseModel):
     Nonempty doorVerify prints a warning below the box, up to 60 characters (DT4.2).
     Optional doorLabels align with doorDetail: up to ten labels of 1–12 characters
     identify styles beside their sketches (DT4.2.1).
+    Optional doorHeadings align with doorDetail: up to ten headings of 1–24
+    characters replace the shared heading with one title per row (DT8).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -756,6 +758,9 @@ class PayloadSheetSpec(BaseModel):
     doorLabels: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(
         default_factory=list, max_length=10,
     )
+    doorHeadings: list[Annotated[str, Field(min_length=1, max_length=24)]] = Field(
+        default_factory=list, max_length=10,
+    )
     details: list[PayloadDetail] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
@@ -764,6 +769,8 @@ class PayloadSheetSpec(BaseModel):
             raise ValueError("doorSketches must be empty or match doorDetail length")
         if self.doorLabels and len(self.doorLabels) != len(self.doorDetail):
             raise ValueError("doorLabels must be empty or match doorDetail length")
+        if self.doorHeadings and len(self.doorHeadings) != len(self.doorDetail):
+            raise ValueError("doorHeadings must be empty or match doorDetail length")
         return self
 
 

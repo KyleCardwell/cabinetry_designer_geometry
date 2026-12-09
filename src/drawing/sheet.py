@@ -1107,23 +1107,26 @@ def _sketch_layout(sketch: PayloadDoorSketch) -> _SketchLayout:
 
 
 def _door_detail_rows(spec: PayloadSheetSpec):
-    """Return row baselines/sketch tops and box height in paper inches."""
-    if not spec.doorSketches:
-        return ([(label, 1.3185 + index * 0.208, None, None)
+    """Return content placements, optional heading baselines and height in paper inches."""
+    if not spec.doorSketches and not spec.doorHeadings:
+        return ([(label, 1.3185 + index * 0.208, None, None, None)
                  for index, label in enumerate(spec.doorDetail)],
                 max(2.0, 1.3185 + (len(spec.doorDetail) - 1) * 0.208 + 0.375))
     rows = []
     cursor = 1.113 + 3 / 16
+    row_gap = 3 / 8 + 3 / 16 if spec.doorHeadings else 1 / 4
     for index, label in enumerate(spec.doorDetail):
-        sketch = spec.doorSketches[index]
+        sketch = spec.doorSketches[index] if spec.doorSketches else None
         layout = _sketch_layout(sketch) if sketch is not None else None
+        heading = cursor - 3 / 16 if spec.doorHeadings else None
         baseline = cursor + (layout.top if layout else 3 / 32)
-        rows.append((label, baseline, sketch, layout))
-        cursor = baseline - (layout.bottom if layout else 0) + 1 / 4
-    needed = cursor - 1 / 4 + 3 / 16
+        rows.append((label, baseline, sketch, layout, heading))
+        cursor = baseline - (layout.bottom if layout else 0) + row_gap
+    needed = cursor - row_gap + 3 / 16
     shift = max(0, 2 - needed) / 2
-    return ([(label, baseline + shift, sketch, layout)
-             for label, baseline, sketch, layout in rows], max(2.0, needed))
+    return ([(label, baseline + shift, sketch, layout,
+              heading + shift if heading is not None else None)
+             for label, baseline, sketch, layout, heading in rows], max(2.0, needed))
 
 
 def _sketch_paper_width(sketch: PayloadDoorSketch, bounds) -> float:
@@ -1218,7 +1221,7 @@ def spec_box_size(spec: PayloadSheetSpec, plot_scale: float) -> tuple[float, flo
     ) else SPEC_WIDTH
     rows, detail_height = _door_detail_rows(spec)
     height = 1.0 if not spec.doorDetail and not right_column else detail_height
-    for _, _, sketch, layout in rows:
+    for _, _, sketch, layout, _ in rows:
         if sketch is not None and _sketch_paper_width(sketch, layout.bounds) > left_width - 0.125:
             width = SPEC_WIDE_WIDTH
     if spec.doorVerify:
@@ -1406,7 +1409,8 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
 
     def text(value, x, down, text_height, *, label=False, center=False, slot=None):
         value = value if label else _spec_value(value)
-        measured = fonts.make_font(TEXT_FONT, text_height).text_width(value) if slot is not None else 0
+        font = TITLE_FONT if label else TEXT_FONT
+        measured = fonts.make_font(font, text_height).text_width(value) if slot is not None else 0
         width_factor = max(0.5, slot / measured) if slot is not None and measured > slot else 1.0
         msp.add_text(value, dxfattribs={
             "layer": "SPEC", "style": TITLE_STYLE if label else TEXT_STYLE,
@@ -1425,10 +1429,14 @@ def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
                      (divider - 0.125 * plot_scale, top - line_down * plot_scale),
                      dxfattribs={"layer": "SPEC"})
     if spec.doorDetail:
-        text("Door/Drawer Detail:", 0.125, 1.113, SPEC_TEXT, label=True)
+        if not spec.doorHeadings:
+            text("Door/Drawer Detail:", 0.125, 1.113, SPEC_TEXT, label=True)
         center = 2.25 + (width / plot_scale - SPEC_WIDTH) / 2
         rows, _ = _door_detail_rows(spec)
-        for index, (value, cursor, sketch, layout) in enumerate(rows):
+        for index, (value, cursor, sketch, layout, heading) in enumerate(rows):
+            if heading is not None:
+                text(spec.doorHeadings[index], 0.125, heading, SPEC_TEXT,
+                     label=True, slot=left_width - 1 / 4)
             if sketch is not None:
                 _draw_door_sketch(doc, sketch, layout, left + 11 / 16 * plot_scale,
                                   top - cursor * plot_scale, plot_scale)
