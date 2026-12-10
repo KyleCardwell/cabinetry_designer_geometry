@@ -9,13 +9,14 @@ import pytest
 
 
 DXF = Path(__file__).parent / "fixtures" / "dxf" / "FAUCETS.dxf"
+TOILET_DXF = DXF.with_name("TOILET.dxf")
 OPTIONS = ["KITCHEN=Kitchen faucet:deck", "BATH=Bath faucet:deck",
-           "BATH WALL=Wall-mount bath faucet:wall"]
+           "BATH WALL=Wall-mount bath faucet:wall", "TOILET=Toilet:floor"]
 
 
-def _command(options):
+def _command(options, paths=(DXF,)):
     return subprocess.run(
-        [sys.executable, "-m", "src", "fixture_shapes", str(DXF),
+        [sys.executable, "-m", "src", "fixture_shapes", *map(str, paths),
          *[arg for option in options for arg in ("--fixture", option)]],
         capture_output=True, text=True, check=False,
         cwd=Path(__file__).resolve().parents[1],
@@ -24,7 +25,7 @@ def _command(options):
 
 @pytest.fixture(scope="module")
 def converted():
-    result = _command(OPTIONS)
+    result = _command(OPTIONS, (DXF, TOILET_DXF))
     assert result.returncode == 0, result.stderr
     assert not result.stderr
     return json.loads(result.stdout)
@@ -40,7 +41,10 @@ def converted():
     ("Wall-mount bath faucet", {"front", "side", "left", "plan"},
      (-7.375, -6.5, -1, 14.75, 6.5, 2),
      [("side", 0, (-6.5, 0)), ("left", 0, (-6.5, 0)), ("plan", 1, (-6.5, 0))]),
-], ids=["kitchen", "bath", "wall-mount bath"])
+    ("Toilet", {"front", "side", "left", "plan"},
+     (-9.5, -29.5, 0, 19, 29.5, 31),
+     [("side", 0, (-29.5, 0)), ("left", 0, (-29.5, 0)), ("plan", 1, (-29.5, 0))]),
+], ids=["kitchen", "bath", "wall-mount bath", "toilet"])
 def test_shop_fixture_dimensions_and_valid_view_loops_pl7(converted, name, views, box, ranges):
     assert converted["warnings"] == []
     fixture = next(f for f in converted["fixtures"] if f["name"] == name)
