@@ -16,6 +16,7 @@ Specs live in the `specs` repo, cloned beside this one as `../specs/` (see its R
   - Titles name the behaviour, with the round ID at the end: `omits pulls when door and drawer picks are none (HP5)`. No step letters or anchor numbers.
 - While iterating, run only the test files you touched, with the quiet reporter below so only failures print. Run the full gate once, at the end.
 - Move code between files by script (cut by line range), never retype it.
+- **US English** in anything a user sees (labels, messages, report and drawing text): center, centered, centerline, miter, color, gray. Existing identifiers and stored values (e.g. `'mitre'`, `'centre'`) stay as they are.
 - A data-shape change (new field, rename) stays its own step if the SPEC splits it that way; don't fold behavior into it.
 - Finish with at most 3 lines: what changed, anything surprising, anything left undone. Commit with the message the prompt gives.
 
