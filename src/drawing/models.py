@@ -899,6 +899,17 @@ class SheetSetPayload(BaseModel):
         return self
 
 
+class PayloadShopDrawings(BaseModel):
+    """Letter shop drawing footer values and ordered copy labels (SR2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job: str = Field(max_length=80)
+    room: str = Field(max_length=80)
+    revision: str | None = Field(default=None, max_length=120)
+    copies: list[Annotated[str, Field(max_length=20)] | None] = Field(min_length=1, max_length=5)
+
+
 class DrawingPayload(BaseModel):
     """Drawing request; paperSize defaults to Arch D for sheets, otherwise letter."""
 
@@ -916,3 +927,12 @@ class DrawingPayload(BaseModel):
     sheet: PayloadSheet | None = Field(
         default=None, description="Optional sheet and title block; absent keeps separate view pages (SL1).",
     )
+    shopDrawings: PayloadShopDrawings | None = Field(
+        default=None, description="Optional letter shop drawing copies and footer values (SR2).",
+    )
+
+    @model_validator(mode="after")
+    def separate_shop_drawings_and_sheet(self):
+        if self.shopDrawings is not None and self.sheet is not None:
+            raise ValueError("shopDrawings and sheet cannot be used together")
+        return self

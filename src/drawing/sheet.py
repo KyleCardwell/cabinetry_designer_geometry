@@ -1435,7 +1435,7 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
         override.dimension.dxf.text = "<>"
     title_y = top - ((window.maxY - window.minY) * 0.25 + 3 / 8) * plot_scale
     center = left + width / 2 * plot_scale
-    _room_block_title(doc, detail.title, (center, title_y), VIEW_TITLE_HEIGHT, plot_scale,
+    room_block_title(doc, detail.title, (center, title_y), VIEW_TITLE_HEIGHT, plot_scale,
                       align=TextEntityAlignment.CENTER)
     if detail.subtitle:
         msp.add_text(detail.subtitle, dxfattribs={
@@ -1587,7 +1587,7 @@ def room_title_width(room_name: str, plot_scale: float) -> float:
     return fonts.make_font(TITLE_FONT, ROOM_TITLE_HEIGHT).text_width(room_name.upper()) * plot_scale
 
 
-def _room_block_title(doc, text, anchor, height, plot_scale, *, align):
+def room_block_title(doc, text, anchor, height, plot_scale, *, align):
     if not text:
         return
     msp = doc.modelspace()
@@ -1634,7 +1634,7 @@ def draw_room_block(
         loader.load_modelspace(target_layout=block, filter_fn=lambda e: e.dxf.layer != "FRAME")
         loader.execute()
         doc.modelspace().add_blockref(item.name, layout.inserts[item.name])
-    _room_block_title(
+    room_block_title(
         doc, room_name.upper(), layout.title_anchor,
         ROOM_TITLE_HEIGHT, plot_scale, align=layout.title_align,
     )
@@ -1643,7 +1643,7 @@ def draw_room_block(
         for detail, (left, top) in zip(spec.details, layout.details):
             _draw_detail(doc, detail, left, top, plot_scale)
     for title, anchor in layout.titles:
-        _room_block_title(doc, title, anchor, VIEW_TITLE_HEIGHT, plot_scale,
+        room_block_title(doc, title, anchor, VIEW_TITLE_HEIGHT, plot_scale,
                           align=TextEntityAlignment.CENTER)
 
 

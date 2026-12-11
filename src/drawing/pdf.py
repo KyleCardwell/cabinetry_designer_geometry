@@ -3,6 +3,7 @@
 import io
 import logging
 from contextlib import ExitStack
+from dataclasses import dataclass
 from math import isclose
 
 from ezdxf.addons.drawing import Frontend, RenderContext
@@ -106,15 +107,51 @@ def _add_part_number_layer(base_pdf: bytes, overlay_pdf: bytes, pages: list[int]
     return buffer.getvalue()
 
 
+@dataclass(frozen=True)
+class PdfPage:
+    """A document's model-to-paper placement and optional page annotations."""
+
+    doc: Drawing
+    width: float
+    height: float
+    scale: float
+    model_center: tuple[float, float]
+    page_center: tuple[float, float]
+    footer_left: str | None = None
+    footer_right: str | None = None
+    scale_note: str | None = None
+    revision: str | None = None
+
+
 def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str | None = None,
                *, sheet: bool = False, template: SheetTemplate = ARCH_D) -> bytes:
-    """Render sheets on their exact centred paper at plot scale; fit other drawings."""
+    """Render sheets on their exact centered paper at plot scale; fit other drawings."""
+    pages = []
+    for doc in docs:
+        if sheet:
+            w, h = template.paper_size
+            scale, to_scale = plot_scale, True
+            cx, cy = 0, 0
+        else:
+            low, high = doc.header["$EXTMIN"], doc.header["$EXTMAX"]
+            w, h, scale, to_scale = fit_page(high[0] - low[0], high[1] - low[1], paper, plot_scale)
+            cx, cy = (low[0] + high[0]) / 2, (low[1] + high[1]) / 2
+        pages.append(PdfPage(
+            doc, w, h, scale, (cx, cy), (w / 2, h / 2),
+            scale_note=None if sheet else scale_label(plot_scale, to_scale),
+            revision=None if sheet else revision,
+        ))
+    return render_pages(pages)
+
+
+def render_pages(pages: list[PdfPage]) -> bytes:
+    """Render independently placed pages with a shared visible part-number layer."""
     buffer = io.BytesIO()
     overlay_buffer = io.BytesIO()
     part_number_pages = [
-        index for index, doc in enumerate(docs)
+        index for index, page in enumerate(pages)
         if any(entity.dxf.get("layer", "").upper() == "PART_NUMBERS"
-               for block in doc.blocks for entity in block)
+               for block in page.doc.blocks for entity in block)
     ]
     available_fonts = {font.name for font in font_manager.fontManager.ttflist}
     note_family = next(
@@ -133,21 +170,16 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
         pdf = stack.enter_context(PdfPages(buffer, metadata=metadata))
         overlays = (stack.enter_context(PdfPages(overlay_buffer, metadata=metadata))
                     if part_number_pages else None)
-        for page, doc in enumerate(docs, start=1):
-            if sheet:
-                w, h = template.paper_size
-                scale, to_scale = plot_scale, True
-                cx, cy = 0, 0
-            else:
-                low, high = doc.header["$EXTMIN"], doc.header["$EXTMAX"]
-                w, h, scale, to_scale = fit_page(high[0] - low[0], high[1] - low[1], paper, plot_scale)
-                cx, cy = (low[0] + high[0]) / 2, (low[1] + high[1]) / 2
+        for page, spec in enumerate(pages, start=1):
+            doc, w, h, scale = spec.doc, spec.width, spec.height, spec.scale
+            cx, cy = spec.model_center
+            px, py = spec.page_center
             fig = Figure(figsize=(w, h), facecolor="white")
             ax = fig.add_axes((0, 0, 1, 1))
             ax.set_axis_off()
             backend = MatplotlibBackend(ax, adjust_figure=False)
-            ax.set_xlim(cx - w * scale / 2, cx + w * scale / 2)
-            ax.set_ylim(cy - h * scale / 2, cy + h * scale / 2)
+            ax.set_xlim(cx - px * scale, cx + (w - px) * scale)
+            ax.set_ylim(cy - py * scale, cy + (h - py) * scale)
 
             def draw(backend, *, overlay=False):
                 def visibility(entity, properties):
@@ -166,22 +198,29 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
                 frontend.draw_layout(doc.modelspace(), finalize=False)
 
             draw(backend)
-            if not sheet:
-                label = scale_label(plot_scale, to_scale)
+            if spec.scale_note is not None:
                 fig.text(
-                    w - 3 / 16, 3 / 16, label,
+                    w - 3 / 16, 3 / 16, spec.scale_note,
                     transform=fig.dpi_scale_trans, ha="right", va="bottom",
                     family=note_family,
                     fontsize=72 / 8, color="black",
                 )
-                logger.info("PDF page %d scale note: %s", page, label)
-            if not sheet and revision and revision.strip():
+                logger.info("PDF page %d scale note: %s", page, spec.scale_note)
+            if spec.revision and spec.revision.strip():
                 fig.text(
-                    3 / 16, 3 / 16, revision,
+                    3 / 16, 3 / 16, spec.revision,
                     transform=fig.dpi_scale_trans, ha="left", va="bottom",
                     family=note_family, fontsize=9, color="black",
                 )
-                logger.info("PDF page %d revision: %s", page, revision)
+                logger.info("PDF page %d revision: %s", page, spec.revision)
+            for text, x, align in ((spec.footer_left, PRINTER_MARGIN, "left"),
+                                   (spec.footer_right, w - PRINTER_MARGIN, "right")):
+                if text:
+                    fig.text(
+                        x, PRINTER_MARGIN, text,
+                        transform=fig.dpi_scale_trans, ha=align, va="bottom",
+                        family=note_family, fontsize=7, color="black",
+                    )
             pdf.savefig(fig, bbox_inches=None)
             fig.clear()
             if page - 1 in part_number_pages:
@@ -189,8 +228,8 @@ def render_pdf(docs: list[Drawing], paper: str, plot_scale: float, revision: str
                 ax = fig.add_axes((0, 0, 1, 1))
                 ax.set_axis_off()
                 backend = MatplotlibBackend(ax, adjust_figure=False)
-                ax.set_xlim(cx - w * scale / 2, cx + w * scale / 2)
-                ax.set_ylim(cy - h * scale / 2, cy + h * scale / 2)
+                ax.set_xlim(cx - px * scale, cx + (w - px) * scale)
+                ax.set_ylim(cy - py * scale, cy + (h - py) * scale)
                 draw(backend, overlay=True)
                 overlays.savefig(fig, bbox_inches=None)
                 fig.clear()

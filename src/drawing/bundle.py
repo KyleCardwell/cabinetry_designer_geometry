@@ -103,6 +103,17 @@ def draw(payload: dict) -> dict:
     return _drawing_bundle(model, files)
 
 
+def draw_shop(payload: dict) -> dict:
+    """Return a room's letter PDF, its pages per copy and any undersized views (SR2)."""
+    from .shop_drawings import draw_shop_pdf
+
+    model = DrawingPayload.model_validate(payload)
+    if model.shopDrawings is None:
+        raise ValueError("shopDrawings is required")
+    pdf, pages, notes = draw_shop_pdf(model)
+    return {"pdf_base64": base64.b64encode(pdf).decode("ascii"), "pages": pages, "notes": notes}
+
+
 def sheet_file_stem(job_name: str, page: int, room_names: list[str]) -> str:
     """Make a page filename from the job and full ordered room names (SL5)."""
     def part(text: str, fallback: str) -> str:
