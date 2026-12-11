@@ -161,7 +161,7 @@ def test_requires_shop_settings_and_validates_limits_and_sheet_exclusion_sr2():
     with pytest.raises(ValueError, match='shopDrawings is required'):
         draw_shop(ELEVATIONS)
     for value in [
-        {**SHOP, 'copies': []}, {**SHOP, 'copies': ['A'] * 6},
+        {**SHOP, 'copies': []}, {**SHOP, 'copies': ['A'] * 7},
         {**SHOP, 'copies': ['A' * 21]}, {**SHOP, 'job': 'A' * 81},
         {**SHOP, 'room': 'A' * 81}, {**SHOP, 'revision': 'A' * 121},
         {**SHOP, 'unknown': True},
@@ -181,3 +181,30 @@ def test_requires_shop_settings_and_validates_limits_and_sheet_exclusion_sr2():
                            capture_output=True, text=True)
     assert valid.returncode == 0, valid.stderr
     assert base64.b64decode(json.loads(valid.stdout)['pdf_base64']).startswith(b'%PDF-')
+
+
+def test_prints_only_spec_and_optional_details_without_views_sr6(monkeypatch):
+    detail = {
+        "kind": "toe_kick", "title": "Toe kick detail",
+        "window": {"minX": 0, "minY": 0, "maxX": 8, "maxY": 8},
+        "parts": [], "lines": [{"start": [0, 8], "end": [8, 8]}],
+        "labels": [], "dims": [],
+    }
+    for details in ([], [detail]):
+        pages = []
+        monkeypatch.setattr(shop_drawings, "render_pages", lambda rendered: pages.extend(rendered) or b"PDF")
+        result = draw_shop({**ELEVATIONS, "plan": PLAN, "shopDrawings": {
+            **SHOP, "copies": [None] * 6, "views": False,
+            "spec": {**FULL_SPEC, "details": details},
+        }})
+        assert result["pages"] == 1 and len(pages) == 6
+        msp = pages[0].doc.modelspace()
+        assert len(msp.query('LWPOLYLINE[layer=="SPEC"]')) == 1
+        assert not list(msp.query('INSERT'))
+        assert [e.dxf.text for e in msp.query('TEXT[layer=="TITLE"]')] == [d["title"] for d in details]
+        assert "MAPLE" in [e.dxf.text for e in msp.query('TEXT[layer=="SPEC"]')]
+
+
+def test_rejects_views_off_without_a_spec_sr6():
+    with pytest.raises(ValidationError, match="views false needs spec"):
+        DrawingPayload.model_validate({**ELEVATIONS, "shopDrawings": {**SHOP, "views": False}})

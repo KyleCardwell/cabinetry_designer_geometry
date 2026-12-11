@@ -177,15 +177,16 @@ def draw_shop_pdf(model: DrawingPayload) -> tuple[bytes, int, list[dict]]:
             blocks.append(ShopBlock(
                 f"DETAIL_{index}", "detail", detail.title, False, *detail_size(detail), detail,
             ))
-    for item, view in room_sheet_views(model.room, model.plan, model.elevations, plot_scale):
-        titled = item.kind == "elevation" and len(model.elevations) > 1
-        blocks.append(ShopBlock(
-            item.name, item.kind, item.title, titled,
-            (item.high[0] - item.low[0]) / plot_scale,
-            (item.high[1] - item.low[1]) / plot_scale
-            + (VIEW_TITLE_DROP + VIEW_TITLE_HEIGHT if titled else 0),
-            view, item.low,
-        ))
+    if shop.views:
+        for item, view in room_sheet_views(model.room, model.plan, model.elevations, plot_scale):
+            titled = item.kind == "elevation" and len(model.elevations) > 1
+            blocks.append(ShopBlock(
+                item.name, item.kind, item.title, titled,
+                (item.high[0] - item.low[0]) / plot_scale,
+                (item.high[1] - item.low[1]) / plot_scale
+                + (VIEW_TITLE_DROP + VIEW_TITLE_HEIGHT if titled else 0),
+                view, item.low,
+            ))
     documents, notes = [], []
     for start, end, fit in paginate([(b.width, b.height) for b in blocks]):
         doc, center = make_shop_page_doc(blocks[start:end], fit, plot_scale)

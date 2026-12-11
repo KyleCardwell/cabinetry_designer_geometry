@@ -903,6 +903,7 @@ class PayloadShopDrawings(BaseModel):
     """Letter shop drawing footer values and ordered copy labels (SR2).
 
     Optional spec adds the sheet's specification box and ordered details (SR3).
+    Views may be disabled to print the spec and its details alone (SR6).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -910,8 +911,15 @@ class PayloadShopDrawings(BaseModel):
     job: str = Field(max_length=80)
     room: str = Field(max_length=80)
     revision: str | None = Field(default=None, max_length=120)
-    copies: list[Annotated[str, Field(max_length=20)] | None] = Field(min_length=1, max_length=5)
+    copies: list[Annotated[str, Field(max_length=20)] | None] = Field(min_length=1, max_length=6)
     spec: PayloadSheetSpec | None = None
+    views: bool = True
+
+    @model_validator(mode="after")
+    def check_views_spec(self):
+        if not self.views and self.spec is None:
+            raise ValueError("views false needs spec")
+        return self
 
 
 class DrawingPayload(BaseModel):
