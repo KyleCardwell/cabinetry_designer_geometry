@@ -1,4 +1,4 @@
-"""Consecutive room views packed onto letter shop drawing pages (SR2)."""
+"""Consecutive room specs, details and views on letter shop drawing pages (SR3)."""
 
 from dataclasses import dataclass, replace
 from math import inf
@@ -10,9 +10,12 @@ from ezdxf.enums import TextEntityAlignment
 from src.dxf.writer import add_dimstyle, create_dxf_document
 
 from .dimensions import DEFAULT_PLOT_SCALE
-from .models import DrawingPayload
+from .models import DrawingPayload, PayloadDetail, PayloadSheetSpec
 from .pdf import PdfPage, render_pages
-from .sheet import VIEW_TITLE_DROP, VIEW_TITLE_HEIGHT, room_block_title
+from .sheet import (
+    VIEW_TITLE_DROP, VIEW_TITLE_HEIGHT, detail_size, draw_detail, draw_spec_box,
+    room_block_title, spec_box_size,
+)
 
 
 SHOP_MARGIN = 0.25
@@ -27,7 +30,7 @@ LANDSCAPE_USABLE = (10.5, 7.8125)
 
 @dataclass(frozen=True)
 class ShopBlock:
-    """A title-free view and its full-size paper footprint, including any title."""
+    """A spec box, detail or view and its full-size paper footprint, including titles."""
 
     name: str
     kind: str
@@ -35,8 +38,8 @@ class ShopBlock:
     draw_title: bool
     width: float
     height: float
-    doc: Drawing
-    low: tuple[float, float]
+    content: Drawing | PayloadSheetSpec | PayloadDetail
+    low: tuple[float, float] = (0, 0)
 
 
 @dataclass(frozen=True)
@@ -108,7 +111,7 @@ def paginate(sizes: list[tuple[float, float]]) -> list[tuple[int, int, PageFit]]
 
 def make_shop_page_doc(blocks: list[ShopBlock], fit: PageFit,
                        plot_scale: float) -> tuple[Drawing, tuple[float, float]]:
-    """Place full-size views in centered rows, with their block bottoms aligned."""
+    """Center full-size rows; align tops for specs/details, bottoms for view-only rows."""
     doc = create_dxf_document(include_sheet=True)
     add_dimstyle(doc, plot_scale)
     sizes = [(block.width, block.height) for block in blocks]
@@ -118,27 +121,41 @@ def make_shop_page_doc(blocks: list[ShopBlock], fit: PageFit,
     top = height
     for row, (row_width, row_height) in zip(fit.rows, row_sizes):
         left, bottom = (width - row_width) / 2, top - row_height
+        align_top = any(blocks[index].kind in ("spec", "detail") for index in row)
         for index in row:
             item = blocks[index]
-            band = VIEW_TITLE_DROP + VIEW_TITLE_HEIGHT if item.draw_title else 0
-            view_bottom = bottom + band
-            block = doc.blocks.new(item.name)
-            loader = xref.Loader(item.doc, doc, conflict_policy=xref.ConflictPolicy.KEEP)
-            loader.load_modelspace(target_layout=block, filter_fn=lambda e: e.dxf.layer != "FRAME")
-            loader.execute()
-            doc.modelspace().add_blockref(item.name, (
-                left * plot_scale - item.low[0], view_bottom * plot_scale - item.low[1],
-            ))
-            if item.draw_title:
-                room_block_title(
-                    doc, item.title,
-                    ((left + item.width / 2) * plot_scale,
-                     (view_bottom - VIEW_TITLE_DROP) * plot_scale),
-                    VIEW_TITLE_HEIGHT, plot_scale, align=TextEntityAlignment.CENTER,
-                )
+            item_top = top if align_top else bottom + item.height
+            if item.kind == "spec":
+                draw_spec_box(doc, item.content, (left * plot_scale, item_top * plot_scale), plot_scale)
+            elif item.kind == "detail":
+                draw_detail(doc, item.content, left * plot_scale, item_top * plot_scale, plot_scale)
+            else:
+                item_bottom = top - item.height if align_top else bottom
+                _draw_view(doc, item, left, item_bottom, plot_scale)
             left += item.width + SHOP_GAP
         top = bottom - SHOP_GAP
     return doc, (width * plot_scale / 2, height * plot_scale / 2)
+
+
+def _draw_view(doc: Drawing, item: ShopBlock, left: float, bottom: float,
+              plot_scale: float) -> None:
+    """Insert a view above its optional title band at full model size."""
+    band = VIEW_TITLE_DROP + VIEW_TITLE_HEIGHT if item.draw_title else 0
+    view_bottom = bottom + band
+    block = doc.blocks.new(item.name)
+    loader = xref.Loader(item.content, doc, conflict_policy=xref.ConflictPolicy.KEEP)
+    loader.load_modelspace(target_layout=block, filter_fn=lambda e: e.dxf.layer != "FRAME")
+    loader.execute()
+    doc.modelspace().add_blockref(item.name, (
+        left * plot_scale - item.low[0], view_bottom * plot_scale - item.low[1],
+    ))
+    if item.draw_title:
+        room_block_title(
+            doc, item.title,
+            ((left + item.width / 2) * plot_scale,
+             (view_bottom - VIEW_TITLE_DROP) * plot_scale),
+            VIEW_TITLE_HEIGHT, plot_scale, align=TextEntityAlignment.CENTER,
+        )
 
 
 def draw_shop_pdf(model: DrawingPayload) -> tuple[bytes, int, list[dict]]:
@@ -150,6 +167,16 @@ def draw_shop_pdf(model: DrawingPayload) -> tuple[bytes, int, list[dict]]:
         raise ValueError("shopDrawings is required")
     plot_scale = model.plotScale or DEFAULT_PLOT_SCALE
     blocks = []
+    if shop.spec is not None:
+        width, height = spec_box_size(shop.spec, plot_scale)
+        blocks.append(ShopBlock(
+            "SPEC", "spec", "Spec box", False,
+            width / plot_scale, height / plot_scale, shop.spec,
+        ))
+        for index, detail in enumerate(shop.spec.details, start=1):
+            blocks.append(ShopBlock(
+                f"DETAIL_{index}", "detail", detail.title, False, *detail_size(detail), detail,
+            ))
     for item, view in room_sheet_views(model.room, model.plan, model.elevations, plot_scale):
         titled = item.kind == "elevation" and len(model.elevations) > 1
         blocks.append(ShopBlock(
@@ -168,7 +195,7 @@ def draw_shop_pdf(model: DrawingPayload) -> tuple[bytes, int, list[dict]]:
             (w / 2, (h + FOOTER_BAND) / 2),
         ))
         if fit.factor < SHOP_FLOOR:
-            notes.extend({"kind": "underFloor", "view": block.title if block.kind == "elevation" else "Plan",
+            notes.extend({"kind": "underFloor", "view": "Plan" if block.kind == "plan" else block.title,
                           "percent": round(fit.factor * 100)} for block in blocks[start:end])
     pages = []
     for label in shop.copies:

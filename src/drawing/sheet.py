@@ -1350,8 +1350,8 @@ def _detail_components(geometry, kind):
             yield from _detail_components(component, kind)
 
 
-def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
-                 plot_scale: float) -> None:
+def draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
+                plot_scale: float) -> None:
     """Draw section geometry clipped at open window edges, then annotations."""
     width, _ = detail_size(detail)
     span_left, span_right = _detail_span(detail)
@@ -1449,8 +1449,8 @@ def _draw_detail(doc: Drawing, detail: PayloadDetail, left: float, top: float,
         }).set_placement((center, verify_y), align=TextEntityAlignment.CENTER)
 
 
-def _draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
-                   top_left: tuple[float, float], plot_scale: float) -> None:
+def draw_spec_box(doc: Drawing, spec: PayloadSheetSpec,
+                  top_left: tuple[float, float], plot_scale: float) -> None:
     width, height = spec_box_size(spec, plot_scale)
     if spec.doorVerify:
         height -= SPEC_VERIFY_ALLOWANCE * plot_scale
@@ -1639,9 +1639,9 @@ def draw_room_block(
         ROOM_TITLE_HEIGHT, plot_scale, align=layout.title_align,
     )
     if spec is not None:
-        _draw_spec_box(doc, spec, layout.spec_origin, plot_scale)
+        draw_spec_box(doc, spec, layout.spec_origin, plot_scale)
         for detail, (left, top) in zip(spec.details, layout.details):
-            _draw_detail(doc, detail, left, top, plot_scale)
+            draw_detail(doc, detail, left, top, plot_scale)
     for title, anchor in layout.titles:
         room_block_title(doc, title, anchor, VIEW_TITLE_HEIGHT, plot_scale,
                           align=TextEntityAlignment.CENTER)
